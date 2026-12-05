@@ -2,6 +2,7 @@ export const AVATAR_MODEL_URL = "/models/avatar.vrm"
 
 export type ClipName =
   | "curtain-lift"
+  | "greet-near"
   | "greet-wave"
   | "walk"
   | "v-sign"
@@ -13,6 +14,7 @@ export type ClipName =
 
 export const CLIP_URLS: Record<ClipName, string> = {
   "curtain-lift": "/models/curtain-lift.vrma",
+  "greet-near": "/models/greet-near.vrma",
   "greet-wave": "/models/greet-wave.vrma",
   walk: "/models/walk.vrma",
   "v-sign": "/models/v-sign.vrma",
@@ -25,6 +27,7 @@ export const CLIP_URLS: Record<ClipName, string> = {
 
 // セクションに近づくまで取得しないクリップ群。ファーストビューの演出に要るものだけを
 // モデルと一緒に先に読む
-export const INTRO_CLIPS: ClipName[] = ["curtain-lift", "greet-wave", "walk", "v-sign", "hero-idle"]
+export const INTRO_CLIPS: ClipName[] = ["curtain-lift", "greet-near", "walk", "v-sign", "hero-idle"]
 export const PRODUCTS_CLIPS: ClipName[] = ["carry-hold", "present-push"]
 export const TECH_STACK_CLIPS: ClipName[] = ["tech-idle", "present-card"]
+export const OUTRO_CLIPS: ClipName[] = ["greet-wave"]

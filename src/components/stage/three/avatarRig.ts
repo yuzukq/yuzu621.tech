@@ -4,6 +4,7 @@ import { VRM, VRMExpressionPresetName, VRMHumanBoneName, VRMUtils } from "@pixiv
 import { createVRMAnimationClip, type VRMAnimation } from "@pixiv/three-vrm-animation"
 import { fetchVrmAssetBuffer } from "@/components/vrm/fetchVrmAsset"
 import { CLIP_URLS, type ClipName } from "@/components/vrm/vrmAssets"
+import { FootLock } from "./footLock"
 
 const HEAD_POINTER_YAW = 0.14 // rad
 const HEAD_POINTER_PITCH = 0.08 // rad
@@ -12,6 +13,13 @@ const BLINK_MIN_INTERVAL_SEC = 2.5
 const BLINK_MAX_INTERVAL_SEC = 6.5
 const UPPER_ARM_DOWN = 1.15 // rad
 const LOWER_ARM_BEND = 0.25 // rad
+/** 足が床を滑るモーキャプのクリップ。足を IK で接地点に留める */
+const FOOT_LOCK_CLIPS: ReadonlySet<ClipName> = new Set(["hero-idle"])
+/**
+ * hips の水平の揺れを縮める率。収録者の揺れ幅のままだと、揺れの端でアバターの脚が接地点まで
+ * 届かず、IK が足を床から引き上げてしまう
+ */
+const HIPS_SWAY_SCALE: Partial<Record<ClipName, number>> = { "hero-idle": 0.5 }
 
 /** 立ち姿勢でのボーン高さ(m、ルート基準)。カメラのフレーミングに使う */
 export interface AvatarMetrics {
@@ -60,6 +68,7 @@ export class AvatarRig {
   private readonly slots = new Map<ClipName, ActionSlot>()
   private readonly headBone: THREE.Object3D | null
   private readonly headRest = new THREE.Quaternion()
+  private readonly footLock: FootLock
   private readonly smoothedPointer = new THREE.Vector2()
   private readonly tmpEuler = new THREE.Euler()
   private readonly tmpQuat = new THREE.Quaternion()
@@ -113,6 +122,7 @@ export class AvatarRig {
     }
 
     if (vrm.lookAt) vrm.lookAt.target = this.lookTarget
+    this.footLock = new FootLock(humanoid, this.root)
     this.mixer = new THREE.AnimationMixer(vrm.scene)
     vrm.expressionManager?.setValue(VRMExpressionPresetName.Happy, 0.6)
   }
@@ -159,15 +169,17 @@ export class AvatarRig {
     const animation = (gltf.userData.vrmAnimations as VRMAnimation[] | undefined)?.[0]
     if (!animation) throw new Error(`${url} has no VRM animation`)
     const clip = createVRMAnimationClip(animation, this.vrm)
-    // ルートモーションはコード側(root)で与える。クリップのhips平行移動のうち水平成分を
-    // 残すと、クロスフェードのたびに体が横に滑って見える
+    // 収録時の立ち位置のずれ(先頭フレームのhipsの水平位置)だけを除く。残すとクロスフェードの
+    // たびに体が横に滑って見える。揺れそのものまで消すと、腰が止まったまま脚だけが振れて
+    // 足が床を滑る(モーキャプの待機モーション)
+    const sway = HIPS_SWAY_SCALE[name] ?? 1
     for (const track of clip.tracks) {
       if (!track.name.endsWith(".position")) continue
       const values = track.values
       const first = [values[0], values[2]]
       for (let i = 0; i < values.length; i += 3) {
-        values[i] = first[0]
-        values[i + 2] = first[1]
+        values[i] = (values[i] - first[0]) * sway
+        values[i + 2] = (values[i + 2] - first[1]) * sway
       }
     }
     this.clips.set(name, clip)
@@ -238,7 +250,8 @@ export class AvatarRig {
 
   update(delta: number) {
     let total = 0
-    for (const slot of this.slots.values()) {
+    let footLockWeight = 0
+    for (const [name, slot] of this.slots) {
       if (slot.weight !== slot.target) {
         const step = slot.rate === Infinity ? 1 : slot.rate * delta
         slot.weight =
@@ -247,6 +260,7 @@ export class AvatarRig {
             : Math.max(slot.weight - step, slot.target)
       }
       total += slot.weight
+      if (FOOT_LOCK_CLIPS.has(name)) footLockWeight += slot.weight
     }
     // 合計が1未満だと、three.js は不足分をバインドポーズ(Tポーズ)で埋めてしまう。
     // 演技を途中で切り替えてフェードが重なった時に腕が一瞬広がるのを防ぐため正規化する
@@ -260,6 +274,9 @@ export class AvatarRig {
     // 回り続けてしまう
     if (this.headBone) this.headBone.quaternion.copy(this.headRest)
     this.mixer.update(delta)
+    // 留めるのは待機モーションが主役の間だけ。クロスフェードの後半まで留めると、歩き出した脚を
+    // 接地点に引き戻して膝が1フレームで跳ねる
+    this.footLock.apply(THREE.MathUtils.smoothstep(total > 0 ? footLockWeight / total : 0, 0.6, 1), delta)
     this.updateHeadFollow(delta)
     this.updateBlink(delta)
     this.vrm.update(delta)

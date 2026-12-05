@@ -1,5 +1,5 @@
 import * as THREE from "three"
-import { PRODUCTS_CLIPS, TECH_STACK_CLIPS } from "@/components/vrm/vrmAssets"
+import { OUTRO_CLIPS, PRODUCTS_CLIPS, TECH_STACK_CLIPS } from "@/components/vrm/vrmAssets"
 import type { CurtainBridge, IntroKind, StageInputs, StationId } from "../types"
 import type { AvatarRig } from "./avatarRig"
 import { CameraRig, STAGE_FOV, distanceForFraming, shortestAngle, type CameraPose } from "./cameraRig"
@@ -41,6 +41,9 @@ export const CAMERA_SPOTS = [
 // 幕を支える両手・振る手が横に張り出す幅(m、余白込み)
 const INTRO_HAND_SPAN = 0.68
 const WALK_SPEED = 0.95 // m/s。walk.vrma の歩幅とテンポに合わせた値
+// 幕が上がった後、Hero の立ち位置へ向かう歩き。見ている人は文字が出るのを待っているので、
+// 普段より少し急がせる(歩幅のテンポも同じ比率で上げ、足が滑らないようにする)
+const INTRO_WALK_SPEED = 1.3
 // 移動中もコンテンツは表示されている。歩き終わるのを待たせるとセクションが見づらくなる
 const MAX_TRAVEL_SEC = 1.3
 // 歩幅に合わせて足を速めるが、これ以上はバタバタして見えるので多少の滑りを許す
@@ -222,13 +225,13 @@ export class Director {
     }
 
     const lift = avatar.duration("curtain-lift") || 2.4
-    const greet = avatar.duration("greet-wave") || 2.6
+    const greet = avatar.duration("greet-near") || 2.6
     const greetStart = lift - 0.35
     const turnStart = greetStart + greet - 0.3
     const turnSec = 0.9
     const walkStart = turnStart + turnSec * 0.6
     const walkDistance = INTRO_START.distanceTo(STATIONS.hero.position)
-    const walkSec = walkDistance / WALK_SPEED
+    const walkSec = walkDistance / INTRO_WALK_SPEED
     const turnBackStart = walkStart + walkSec
     const poseStart = turnBackStart + 0.7
     const revealAt = poseStart + 0.9
@@ -237,7 +240,7 @@ export class Director {
     if (this.curtainAttached) this.trackCurtain(t > lift + 0.3)
 
     if (t >= greetStart) {
-      once("greet", () => avatar.play("greet-wave", { fade: 0.35, once: true }))
+      once("greet", () => avatar.play("greet-near", { fade: 0.35, once: true }))
       const k = smooth((t - greetStart) / 1.2)
       rig.goal.distance = this.closeUpDistance(1.15 - 0.15 * k)
     }
@@ -254,7 +257,7 @@ export class Director {
     }
 
     if (t >= walkStart && t < turnBackStart) {
-      once("walk", () => avatar.setTimeScale("walk", 1))
+      once("walk", () => avatar.setTimeScale("walk", INTRO_WALK_SPEED / WALK_SPEED))
       const k = (t - walkStart) / walkSec
       avatar.root.position.lerpVectors(INTRO_START, STATIONS.hero.position, k)
       // カメラごと追うと、奥へ遠ざかっていく様子が見えなくなる
@@ -428,7 +431,7 @@ export class Director {
         avatar.play("hero-idle", { fade: 0.5 })
         break
       case "outro":
-        avatar.play("greet-wave", { fade: 0.4, once: true })
+        if (!avatar.play("greet-wave", { fade: 0.4, once: true })) avatar.play("hero-idle", { fade: 0.4 })
         break
       case "tech":
         this.lastTechToken = this.ctx.inputs.techToken.current
@@ -453,6 +456,7 @@ export class Director {
   private preload(id: StationId) {
     const { avatar } = this.ctx
     if (id === "tech") void avatar.ensureClips(TECH_STACK_CLIPS)
+    if (id === "outro") void avatar.ensureClips(OUTRO_CLIPS)
     if (id === "products") {
       void avatar.ensureClips(PRODUCTS_CLIPS)
       if (!this.panels && this.ctx.inputs.productThumbnails.length > 0) {
