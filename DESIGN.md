@@ -193,51 +193,107 @@ Escapeキーでも閉じる(`ProductDetailOverlay.tsx`と挙動を統一)。
 ## 6. モーション
 
 - 入場: `opacity 0→1` の純フェード、`0.8s ease-out`。ファーストビュー外の要素は IntersectionObserver で発火させる。連続要素は 100ms ずつ stagger。位置は動かさない(transform併用時にチラつきの原因になったため)。fill-mode は必ず `both`: `forwards` だと stagger の待機中に素の状態が見えて二重発火に見える。
-- ファーストビューの要素(プロフィールのHeroのアバター枠、ブログ一覧の先頭3枚のカード)は、SSRの時点から CSS アニメーション(`animate-fade-in`)を付けて出力し、JSを待たずにフェードインさせる(`FadeIn` / `BlogCard` の `eager`)。プロフィールのHeroのテキストは LCP 要素になるためフェードさせず常に表示する(フェードがあると Lighthouse のシミュレーションで LCP が JS の実行完了まで遅れる)。JS無効環境では `<noscript>` のスタイルで `[data-fade]` のフェードを無効化し、常に表示する。
+- ファーストビューの要素(プロフィールのHeroのアバター枠、ブログ一覧の先頭3枚のカード)は、SSRの時点から CSS アニメーション(`animate-fade-in`)を付けて出力し、JSを待たずにフェードインさせる(`FadeIn` / `BlogCard` の `eager`)。プロフィールのHeroのテキストは LCP 要素になるためフェードさせず SSR の時点から常に表示する(フェードがあると Lighthouse のシミュレーションで LCP が JS の実行完了まで遅れる)。イントロ中だけ JS が隠す(§7.1)。JS無効環境では `<noscript>` のスタイルで `[data-fade]` のフェードを無効化し、常に表示する。
 - `prefers-reduced-motion: reduce` では全アニメーション無効化。
 - ページ遷移やホバーで過剰な動きをつけない。「上品に、少しだけ」。
 
-## 7. VRMヒーロー(プロフィール)
+## 7. 3Dの舞台とアバター(プロフィール)
 
-- 配置: トップのヒーローセクション右側(モバイルでは名前の背後に薄く/または下)。
-- 実装: `three` + `@pixiv/three-vrm`。`next/dynamic` + `ssr: false` でCSR分離。ページ自体はSSGを維持。
-- モデル: `public/models/avatar.vrm` を読む。**ファイルが無い場合は静かにフォールバック**(ミクティールのグラデーション球など軽量なプレースホルダ)し、エラーを出さない。
-- 挙動: VRMAループアニメーション(`public/models/loop_verse.vrma`)を再生し、
-  マウスへの視線・頭追従を上乗せする。VRMAが読めない場合はプロシージャル待機
-  (呼吸・揺れ・まばたき)にフォールバック。いずれも派手に動かさない。
-- 品質: `<canvas>` は `aria-hidden`。SEOテキストは通常DOMに置く。低スペック・reduced-motion時は静止。
-- 読み込みのタイミング: Hero/About の 3D(`VrmCanvas` / `FloatingAvatar`)は、`load` イベントの後に
-  さらに `requestIdleCallback`(無いブラウザでは 200ms の `setTimeout`)を待ってから初期化する
-  (`runWhenIdleAfterLoad.ts`)。three 一式のチャンクもこの待機の後に `import()` する(コンポーネントから
-  静的に import すると、描画と同時にチャンクの取得・評価が始まるため)。待っている間は `VrmFallback` を表示する。SPA 遷移で来た場合は
-  `load` が発火済みなので、`document.readyState` を見てすぐアイドル待ちに進む。
+プロフィールはアバターが案内役になる構成。ページ全体の背後に**1枚だけ**全画面の canvas
+(`StageCanvas.tsx`、`position: fixed; z-0`)を置き、VRMアバター1体・グリッドの床・浮遊する
+キーキャップ(自作キーボードのモチーフ)・プロダクトのパネルを1つの three.js シーンで描く。
+本文(`main`、`relative z-[1]`)はその手前に重なる。
+
+- 実装: `src/components/stage/`。React 側は `StageProvider`(モード判定・イントロ判定・スロット登録)、
+  `StageCanvas`(初期化と寿命)、`Curtain`(幕)、`StageSlot`(立ち位置の空箱)。three.js 側は
+  `three/createStage.ts`(レンダラーとループ)、`three/director.ts`(演出の進行)、
+  `three/avatarRig.ts`(VRM・クリップ・まばたき・頭の追従)、`three/cameraRig.ts`(構図)、
+  `three/world.ts`(床・影・キーキャップ)、`three/productPanels.ts`。
+- **立ち位置はDOMで決める**: 各セクションに `StageSlot`(`data-stage-slot`)を置き、レイアウトは
+  Tailwind でレスポンシブに組む。舞台は毎フレームそのスロットの矩形を読み、アバターがスロットの
+  中心・高さに収まるようカメラの距離を決め、**レンズシフト**(射影行列の skew)で画面上の位置を
+  合わせる。カメラを回して寄せると体が斜めに歪み、スロットにも正確に合わないため。
+- **アクティブなセクション**: 画面中央の水平線を含むセクションのスロット。切り替わるとアバターは
+  ワールド内の次の立ち位置(奥へ蛇行する道筋、`STATIONS`)まで歩き、カメラが追従する。
+  遠い場合は速度を上げて最大約3秒で着く。スロットの無いセクション(モバイルの Products /
+  Tech Stack)では舞台をフェードアウトし、次に見えた時は歩かせずその場に立たせる。
+- **ルートモーションはコード側**: 立ち位置・向きは `AvatarRig.root` で動かす。クリップの hips の
+  水平移動は読込時に消す(クロスフェードのたびに体が滑るため)。クリップは
+  `public/models/*.vrma`、URL は `vrmAssets.ts` の `CLIP_URLS`。
+- **クリップのブレンド**: three.js の `crossFadeTo` ではなくウェイトを手動で補間し、合計で正規化する。
+  合計が1未満だと three.js が不足分をバインドポーズ(Tポーズ)で埋め、演技を途中で切り替えた時に
+  腕が一瞬広がるため。
+- **頭の追従**: 毎フレーム、ミキサーの前に頭をレストへ戻してからポインタ分を乗算する。旧実装では
+  頭のトラックを持たないクリップで乗算が積み重なり、頭が回り続けるバグがあった。視線
+  (`vrm.lookAt`)は常にカメラへ向け、見ている人と目が合うようにする。
+- **モード**: `live`(通常)/ `still`(`prefers-reduced-motion`。Hero のスロットに静止した
+  アバターを1枚描くだけで、演技・幕・移動は無し)/ 無し(データセーバー・低速回線・WebGL 非対応・
+  読込失敗・SSR/初回CSR。Hero は `VrmFallback`、About は丸型写真、Products / Tech Stack は
+  グリッド)。判定はマウント後に行い、SSR と no-JS には常に静的な内容を出す。
+- 品質: canvas は `aria-hidden` かつ `pointer-events: none`。DPR は 1.5 で頭打ち(全画面のため)。
+  舞台を隠している間(スロットの無いセクション)は描画だけ止め、演出の進行(次のセクションの
+  判定)は続ける。
+  高さは `h-lvh` にして、モバイルのURLバーの出入りでカメラが揺れないようにする。
+- 読み込みのタイミング: `StageCanvas` は `load` イベントの後にさらに `requestIdleCallback`
+  (無いブラウザでは 200ms の `setTimeout`)を待ってから初期化する(`runWhenIdleAfterLoad.ts`)。
+  three 一式のチャンクもこの待機の後に `import()` する。SPA 遷移で来た場合は `load` が発火済み
+  なので、`document.readyState` を見てすぐアイドル待ちに進む。
 - 取得は1回: `/models/*.vrm(a)` は `fetchVrmAssetBuffer`(`fetchVrmAsset.ts`)が URL ごとに
-  `Promise<ArrayBuffer>` をメモ化し、Hero/About と Tech Stack のシーンが同時に読みにいっても
-  fetch は1回にまとめる(パースは VRM インスタンスを共有できないのでシーンごと)。URL 定数は
-  `vrmAssets.ts` に集約する。
+  `Promise<ArrayBuffer>` をメモ化する。進捗は**展開後のバイト数**で通知し、分母は
+  `public/models/avatar.vrm` の実サイズ(`profile/page.tsx` がビルド時に読む)。本番は
+  `content-encoding: br` で配信されるため、`Content-Length`(圧縮後)は分母に使えない。
+- クリップの遅延読込: イントロに要るもの(`INTRO_CLIPS`)だけモデルと一緒に読む。Products 用
+  (`PRODUCTS_CLIPS`、パネルのサムネイルも)と Tech Stack 用(`TECH_STACK_CLIPS`)は、その
+  セクションが2画面以内に近づいてから読む。
 - 通信状況による抑制: `navigator.connection` があり、`saveData` が true か `effectiveType` が
   `slow-2g` / `2g` / `3g` のときは 3D を一切読み込まない(`useVrmShowcaseConditions.ts` の
-  `allow3d`)。Hero は `VrmFallback`、About は丸型写真、Tech Stack は静的グリッドになる。API が無い
-  ブラウザ(Safari / Firefox)では通常どおり読み込む。DevTools の「Slow 4G」は Chromium では
-  `3g` と判定されるため、このプリセットでは 3D が読み込まれない(読み込みタイミングの確認には
-  「Fast 4G」を使う)。
+  `allow3d`)。API が無いブラウザ(Safari / Firefox)では通常どおり読み込む。DevTools の
+  「Slow 4G」は Chromium では `3g` と判定される(読み込みタイミングの確認には「Fast 4G」を使う)。
 - 転送時圧縮: 本番(Vercel)は `.vrm` も `content-encoding: br` で配信している(2026-11 確認)。
-  `.gz` を自前で用意する必要は無い。
+- 開発時のみ `window.__stage` に `pause()` / `advance(秒)` / `setTimeScale()` を生やす。遅い GPU
+  (CI の swiftshader 等)では実時間のスクリーンショットが演出の狙ったタイミングに合わないため、
+  時間を決め打ちで進めて構図やボーンの値を確認する。
 
-## 7.5 スクロール連動アバターショーケース(Tech Stack)
+### 7.1 オープニング(幕とイントロ)
 
-lg以上(1024px)・`prefers-reduced-motion`でない・低速回線でない(§7 の`allow3d`)場合のみ、
-TechStackセクションが「左にアバター・右に1カテゴリのカード」の構成になり、スクロールでカードと
-アバターの演技が連動する(`TechStackShowcase.tsx` / `VrmTechStackCanvas.tsx`)。それ以外(狭い画面・
-reduced-motion・低速回線・SSR/初回CSR)は従来の全カテゴリ一覧グリッド(`TechStackBody.tsx`の
-フォールバック分岐)を表示する。判定はマウント後に`useVrmShowcaseConditions`で行い、フォールバックを初期値にすることでhydrationミスマッチと
-no-js/クローラー向けの全文露出を両立する。全カテゴリのカードは常にDOMに存在し、opacity/translateY
-のみで表示を切り替える(内容の出し分けはしない)。
+初回訪問時、3D の読込を待つ間に**幕**が降り、読込が終わるとアバターが幕を下から押し上げて
+登場する。演出の時系列は `director.ts` の `updateIntro()`。
 
-アバター(`VrmTechStackCanvas`)は、ショーケースのラッパーが1画面手前(IntersectionObserver の
-`rootMargin: "100% 0px"`)に入るまで描画せず、`VrmFallback`を置いておく。`next/dynamic`は描画された
-時点でチャンクを読み込むため、描画自体を遅らせないと three 一式と `tech-idle.vrma` /
-`present-card.vrma` がページを開いた直後に読み込まれてしまう。一度描画したら画面外に出ても戻さない。
+1. ハイドレーション後に `Curtain` が上から降りる(1.1秒)。ミクのティールのベルベットに
+   マゼンタの裾。中央のキーキャップ列「NOW LOADING」が読込の進捗に合わせて左から順に押される。
+2. 降りきったら(`whenDown()`)舞台が引き継ぐ。アバターはカメラの目の前でしゃがみ、両手で
+   裾を支えた姿勢(`curtain-lift.vrma`)。手のボーンを画面へ投影した位置に毎フレーム裾を合わせ
+   (`setHem`)、立ち上がりながら押し上げる。
+3. 押し上げきった直後は顔がカメラの近く。目が合い、少し前かがみで首を傾げて手を振る
+   (`greet-wave.vrma`、途中でウィンク)。
+4. 背を向けて奥へ歩き(`walk.vrma`)、振り返ってピース(`v-sign.vrma`)。カメラがゆっくり寄りながら
+   Hero のスロットの構図へ回り込み、Hero の文字がフェードインする。
+
+- **縦長の画面の寄り**: 横の画角が狭いため、幕を押し上げる両手と振る手の幅(`INTRO_HAND_SPAN`)が
+  収まる距離まで引く。スマホでは顔のアップがデスクトップより控えめになる。
+- **Hero のプレースホルダ**: イントロ中(`html[data-stage-intro]`)は即座に消す。700ms かけて
+  フェードすると、幕の下から現れたアバターの体に重なって見えるため。
+- **Hero の文字**: LCP 要素のため SSR では常に見える。イントロ中だけ JS が `html[data-stage-intro]`
+  を付けて隠す(`globals.css`)。顔のクローズアップに文字が重ならないようにするため。
+- **幕は読みたい人の邪魔をしない**: SSR には含めない。`pointer-events: none` でクリックは下の
+  ページへ素通しし、ヘッダー(z-40)は幕(z-30)より手前。スクロール・ホイール・タッチ・キー・
+  クリックのどれかでイントロを打ち切り、幕を上げてアバターを現在のセクションに立たせる。
+  25秒で読込が終わらなければ幕だけ先に上がる。
+- **幕を降ろさない条件**: 同じセッションで2回目以降(`sessionStorage` の `stage-intro-seen`)・
+  URL にハッシュがある・スクロール位置が復元されている・reduced-motion・3D を使わない環境・
+  WebGL2 が無い。
+
+## 7.5 スクロール連動アバターショーケース(Tech Stack / Products)
+
+lg以上(1024px)・舞台が `live` の場合のみ、Tech Stack と Products は `position: sticky` の
+ピン区間を持つショーケースになる。それ以外(狭い画面・reduced-motion・3D を使わない環境・
+SSR/初回CSR)は全件のグリッドを表示する。全カテゴリ・全プロダクトのカードは常に DOM に存在し、
+opacity / translateY のみで表示を切り替える(内容の出し分けはしない)。
+
+### Tech Stack
+
+TechStack セクションは「左にアバター(`StageSlot id="tech"`)・右に1カテゴリのカード」の構成になり、
+スクロールでカードとアバターの演技が連動する(`TechStackShowcase.tsx`)。
 
 見出し(`SectionHeading`)とリード文は`TechStack.tsx`ではなく、フォールバック分岐(`TechStackBody.tsx`)
 とショーケース分岐(`TechStackShowcase.tsx`)それぞれの内側で描画する。ショーケース側は
@@ -245,58 +301,50 @@ no-js/クローラー向けの全文露出を両立する。全カテゴリの�
 縦積みflexにし、見出しが常に画面内に留まったままカードとアバターだけがpin区間中動く構成にしている
 (見出しが通常フローに残り sticky の外側にあると、pinが始まった時点でスクロールと共に見出しが
 画面外へ流れてしまうため)。見出しブロックの`pt-20`は他セクションの`scroll-mt-20`と同じ量で、
-sticky headerの下に自然に着地させるためのもの。リード文の下には現在のカテゴリ位置を示す
-`01 / 04`形式の進捗インジケータ(既存の`font-mono text-xs uppercase tracking-[0.2em] text-ink-faint`
-のvoiceを踏襲)を置き、新規のscrollリスナーは追加せず既存の`update()`(rAFループ)内で
-`currentIndex`から直接更新する。
+sticky headerの下に自然に着地させるためのもの。
 
 - **スクロール数式**: 外側wrapperの高さ = `カテゴリ数 × 50vh + 100dvh`。`position: sticky; top: 0`
   の内側コンテナがピン留めされる区間(=`wrapper高さ - viewport高さ` = カテゴリ数×50vh)を
   `globalProgress`(0〜1)としてカテゴリ数に按分し、`categoryFloat = globalProgress × カテゴリ数`の
   整数部をカテゴリのインデックスとする。
-- **カード切り替えとアバターの演技はスクラブではなくワンショットトリガー方式**(旧: スクロール位置に
-  `scrubAction.time`を直接同期させる`scrub`モードだったが、スクロール速度に演技の見え方が
-  引きずられ「アニメーションがキレイに再生できない」問題があったため、カテゴリの境目を
-  跨いだ瞬間に演技を1回再生する方式に変更した)。`categoryFloat`の整数部(`displayedIndex`)が
-  変化した瞬間だけ、(1) カードをCSSトランジションでクロスフェードし、(2) アバターに
-  `present-card.vrma`(3秒、体ごとカード側へターンしながら屈み込んで両手で掴み、よいしょと
-  気合いを入れて持ち上げる。t=0とt=durationが同一の「休め」姿勢)をワンショット再生させる。
+- **カード切り替えとアバターの演技はスクラブではなくワンショットトリガー方式**(スクロール位置に
+  クリップの時刻を同期させると、スクロール速度に演技の見え方が引きずられてキレイに再生できない)。
+  `displayedIndex`が変化した瞬間だけ、(1) カードをCSSトランジションでクロスフェードし、
+  (2) 舞台の `inputs.techToken` を増やす。舞台はカウンタの変化を見て
+  `present-card.vrma`(体ごとカード側へターンしながら屈み込んで両手で掴み、持ち上げる)を
+  頭から再生し直し、終わったら `tech-idle.vrma` に戻る。真偽値ではなくカウンタにしているのは、
+  演技が終わる前に短時間で連続トリガーされても取りこぼさず都度頭から再生し直すため。
   カテゴリ境界ちょうどでの往復スクロールによる連打を防ぐため、`displayedIndex`の確定に
-  ヒステリシス(`BOUNDARY_HYSTERESIS`)を持たせている。逆方向にスクロールした場合も同じ
-  `present-card.vrma`を順再生する(逆再生は「持ち上げ」の演技として不自然に見えるため)。
-  カード切り替えとワンショット再生は境界を跨いだ瞬間に同時開始する: 退出側を即座に
-  (350ms)フェードアウトしつつ入場側も遅延なし(`CARD_ENTER_DELAY_MS = 0`)でフェードイン
-  させ、アバターの演技がカードの動き出しに同期して始まる(スワイプへの即応性を優先)。
-  スクロール速度と演技の再生速度が完全に分離されたため、以前センシ調整のために引き上げて
-  いた`VH_PER_CATEGORY`(70)は50に戻せた。`pulseAction.timeScale = 2`でpresent-card.vrma
-  (3秒)は実質1.5秒のテンポで再生される。`CARD_ENTER_DELAY_MS`は演技の山場に合わせる用途を
-  やめ、カード動き出しとの同期(=0)を既定とするため`timeScale`とは独立した調整値になった。
-- **`createVrmScene.ts`の`"pulse"`モード**: `idleAnimationUrl`(常時ループ再生)と
-  `pulseAnimationUrl`(トリガーされるたびに再生し直すワンショット)の2action構成。
-  `getTriggerToken()`が返す値が変化するたびに`pulseAction.reset().play()` +
-  `idleAction.crossFadeTo(pulseAction, ...)`する。真偽値の`"dock"`モード(7.7節)と違い
-  カウンタにしているのは、演技が終わる前に短時間で連続トリガーされても(カテゴリを素早く
-  スクロールし切った場合など)取りこぼさず都度頭から再生し直すため。ワンショットが最後まで
-  再生し終えたら`mixer`の`"finished"`イベントで自動的に`idleAction`へcrossFadeToし直す
-  (`dock`モードと違い、呼び出し側が明示的に「戻す」タイミングを与える必要がない)。
-  - **切替後の無反応時間を避けるための2点**: (1) クロスフェードは onset(idle→演技、
-    `PULSE_ONSET_CROSSFADE_SEC`)と return(演技→idle、`PULSE_RETURN_CROSSFADE_SEC`)で
-    分離する。onsetの秒数ぶん演技がidleとブレンドされて中立のまま留まり切替への遅延として
-    体感されるため、onsetはほぼ即時の最小値にする(反応の要。演技全体の速さは
-    `PULSE_TIME_SCALE`側で決める)。(2) present-card.vrma冒頭の中立立ち保持
-    (旧スクラブ機構がt=0を中立姿勢に要求した名残)を**アセット側で除去**した。以前は
-    先頭0.35秒がほぼ静止で、コード側で再生開始位置を飛ばして対処していたが、途中から
-    再生する回避策(行儀が悪い)をやめ、キーフレーム時刻のリタイミングで冒頭[0,0.35]を
-    [0,0.06]へ圧縮した(ポーズは不変、duration 3.0→2.71秒)。t=0は中立のまま残すので
-    idleからのクロスフェードは綺麗なまま、切替直後から屈み込みが始まる。
-- **VRMAの符号に注意**: このアバターでは、three-vrm-animationのretargeting適用後、
-  upperArm/lowerArmのZの符号が、生成時にauthorした値から反転して現れる(Yはそのまま)。
-  大きな振れ幅のモーションを作る際は必ず実機で描画確認し、意図と逆に動く場合は該当軸の符号を
-  反転して再生成する。**注意**: `~/.claude/skills/vrma-create/reference.md`にはchest/spine/head
-  のXも反転すると書かれているが、本セッションでPlaywright経由で実際のボーン回転値を直接検証した
-  ところ、chest/spine/headのXは反転せず標準規約通り(+で前屈)に適用されることを確認した
-  (前回セッションの記述は誤りだった可能性が高い。ユーザーに報告済み、reference.md未修正)。
-- カメラフレーミングはHeroのバストアップより下方向に広げる(`cameraFraming.hipsBottomMargin`)。
+  ヒステリシス(`BOUNDARY_HYSTERESIS`)を持たせている。逆方向にスクロールした場合も同じ演技を
+  順再生する。onset のクロスフェードはほぼ即時(0.04秒)、再生速度は3倍
+  (`PULSE_TIME_SCALE`)。onset を長くすると演技が中立のまま留まり「動かない間」に見えるため。
+- `present-card.vrma` の冒頭の中立立ち保持はアセット側で[0,0.35]→[0,0.06]に圧縮済み
+  (t=0 は中立のまま残すので idle からのクロスフェードは綺麗なまま)。
+
+### Products
+
+「左にアバター(`StageSlot id="products"`)・右に1件ずつのプロダクトカード」の構成
+(`ProductsShowcase.tsx`)。1件あたり 70vh のピン区間を割り当て、表示中の番号を
+`inputs.productStep` で舞台へ渡す。番号が変わるたびに:
+
+1. 前のパネルを棚へ返し、アバターは背後の棚(小さなサムネイルのパネルが並ぶ)へ振り向く。
+2. パネルが弧を描いて手元へ飛んでくる(`carry-hold.vrma`)。
+3. カメラへ向き直り、差し出す演技(`present-push.vrma`)の途中でパネルを手放す。パネルはカードの
+   上部にある透明な枠(`inputs.productDock`)へ飛び、枠にぴったり収まる。枠の矩形はカメラ前方
+   1.3m の平面へ逆投影して求める(`CameraRig.rectToWorld`)。
+
+- パネルは装飾。カードの「詳しく見る」ボタン(DOM)が詳細オーバーレイを開く。表示中以外の
+  カードは `aria-hidden`、ボタンは `tabIndex=-1`。
+- 棚は Products にいる間と向かっている間だけ表示する(他のセクションの背景でサムネイルが
+  ちらつくと、手前のテキストの邪魔になる)。
+- `ProductDetailOverlay` は `createPortal` で `body` 直下に出す。`main` が z-index を持つため、
+  その内側では z-1000 でもヘッダーより下に閉じ込められる。
+
+- **VRMAの符号に注意**: `~/.claude/skills/vrma-create/reference.md` の規約(右腕を下ろす =
+  `rightUpperArm` Z=+70 等)は、このアバターでも腕を下ろした姿勢については実データ
+  (`present-card.vrma`)と一致している。大きな振れ幅のモーションを作る際は、目視ではなく
+  `window.__stage` 経由で手のボーンのワールド座標をダンプして向きを確かめる(chest/spine/head の
+  X は反転せず、+で前屈)。
 
 ## 7.6 セクションスクロールスナップ(プロフィール)
 
@@ -329,88 +377,21 @@ sticky headerの下に自然に着地させるためのもの。リード文の�
   既存の全体ルール(`scroll-behavior: auto !important`と同じブロック)に
   `scroll-snap-type: none !important`を追記して打ち消す。
 
-## 7.7 Hero↔Aboutアバター移動演出
+## 7.7 アバターの立ち位置(セクションごとの演技)
 
-`prefers-reduced-motion`でなく、低速回線でもない(§7 の`allow3d`)場合(画面幅は問わない。
-モバイルも含む)、Heroで使っているVRMアバターと同一のインスタンスが、スクロールでHero→Aboutへ
-画面上の位置を移動する(`AvatarTravelContext.tsx` / `FloatingAvatar.tsx` / `HeroAvatarDock.tsx` /
-`AboutAvatarDock.tsx` / `AboutIntro.tsx`)。それ以外(reduced-motion・低速回線・SSR/初回CSR)では
-Hero・Aboutそれぞれが自前の静的な表示を描画する。Heroは reduced-motion のみなら静止した
-VRMアバター、低速回線なら`VrmFallback`。Aboutは丸型写真アイコン(判定は TechStackBody.tsx と
-共通の`useVrmShowcaseConditions`)。
+| セクション | スロット | 構図 | 着いた時の演技 |
+|---|---|---|---|
+| Hero | 右カラム(モバイルは文字の下) | 頭〜膝 | イントロ後はピース → `loop_verse.vrma` |
+| About | 左カラム(モバイルは見出しの下)、右に吹き出し | 頭〜膝 | ピースで静止 → 6秒後に待機 |
+| Products | lg 以上のショーケースのみ | 頭〜腿 | §7.5 の手渡し |
+| Tech Stack | lg 以上のショーケースのみ | 頭〜腿 | `tech-idle` + カテゴリごとに `present-card` |
+| Outro(See you) | 文字の右(モバイルは下) | 全身 | 手を振って見送る |
 
-**あえてlg限定にしていない**: `avatar.vrm`が10MBを超え、WebGLコンテキストも限られた
-リソースのため、showcase=false時にHero/Aboutそれぞれが独立したVrmCanvasを持つと
-2枚目のcanvasと2回目のモデルのパースが発生してしまう。共有アバター1枚だけで完結させる
-この設計自体が「2枚目のcanvasを作らずに済ませる手段」になっているため、モバイルでも
-lg版と同じ移動演出を使う方がむしろ軽い。モバイルでの配置は「見出し→アバター→吹き出し」の
-縦積みで、`AboutAvatarDock`のdocker位置がAboutの見出しの直下に来るようレイアウトされる
-(FLIP変換自体はスロットの実際の矩形を読むだけなので、縦並びでも計算式の変更は不要)。
-
-参考にした[davidhckh/portfolio-2025](https://github.com/davidhckh/portfolio-2025)は
-Vue+GSAP+Three.jsのフルページ3Dシーンで、1体のアバターを3D空間内のwaypoint間で
-スクラブ移動させる構成だった。本サイトはコンポーネント単位でcanvasを持つ構成のため
-同じ機構は移植できない。「アバターは体の向きを変えずtranslate+scaleのみで画面上を
-移動する」という設計判断(ユーザー確認済み)により、3Dのカメラ/waypoint再設計ではなく
-2Dスクリーン座標のtransform補間問題に単純化した。
-
-- **アーキテクチャ**: `AvatarTravelProvider`がHero・About共通の`heroSlotRef`・
-  `aboutSlotRef`とshowcase判定をReact Contextで提供する。`HeroAvatarDock`/
-  `AboutAvatarDock`はshowcase時、実体を描画せず位置測定用の空divをそれぞれのrefに
-  結びつけるだけ(実際のレンダリングは`FloatingAvatar`が1つだけ担当)。
-  `FloatingAvatar`は`position: fixed`のラッパーdivをHeroスロットの矩形に一致させて
-  基準位置とし、Aboutスロットの矩形との差分(`translate`+`scale`、
-  `transform-origin: top left`)をスクロール進捗ぶんだけ適用する(FLIP的な手法)。
-  canvasの実サイズ(`clientWidth`/`clientHeight`)は変えない:
-  `createVrmScene`のResizeObserverがそこでカメラを再計算するため、動かすたびに
-  カメラが暴れてしまう。見た目のサイズ変化は`transform: scale()`だけで表現する。
-- **進捗はビューポート相対ではなく絶対スクロール量で計算**(`avatarTravel.ts`の
-  `computeTravelProgress(scrollY, aboutSectionDocTop)`)。渡すのは`aboutSlotRef`
-  (アバターの実際の配置先。見出しぶん下にオフセットされている)ではなく`#about`
-  セクション自身のドキュメント座標top。`REST_TOP_PX`(`scroll-mt-20`と同じ80px)を
-  引いた値を「到達scrollY」とみなし、`scrollY / 到達scrollY`を0〜1にクランプする。
-  この形にする前は「Aboutがビューポート下端から200px手前まで来たら0」という
-  ビューポート相対の式だったが、Heroが`min-h-[85dvh]`でビューポートより低いため、
-  scrollY=0の時点で既にAboutがその範囲に入ってしまい、ページ読み込み直後から
-  アバターが移動済みの状態(Heroでの位置ズレ)になる不具合があった。また
-  `aboutSlotRef`基準だと、scroll-snapでの自然な静止位置に達してもtopが0まで届かず
-  進捗が0.9台で頭打ちになる問題もあり、この2つを避けるため絶対スクロール量+
-  セクション自身のtopという現在の形にした。
-- **アニメーション**: `createVrmScene.ts`の`VrmMotion`に`"dock"`モードを追加。通常は
-  Heroのループ(`loop_verse.vrma`)を再生し、`getDocked()`がtrueに変わった瞬間
-  `v-sign.vrma`(ワンショット、ピースサインで静止)へ`crossFadeTo`する。逆方向は
-  ループへ`crossFadeTo`(v-signを逆再生するのではなく、ループの先頭へ普通にクロス
-  フェードする)。ここはスクロール位置と連続的に同期させる必要がない離散的な
-  状態遷移のため、Tech Stackの待機モーション(7.5節)と異なり壁時計時間ベースの
-  `crossFadeTo`をそのまま使ってよい。ドック判定は0.95で入り0.85を下回るまで解除しない
-  ヒステリシスを持たせ、しきい値付近の往復スクロールでの発火連打を防いでいる
-  (`nextDockedState`)。
-- **マウス追従の頭部回転は`composeOnAnimatedPose=false`固定**: dockモードでは
-  `updatePointerFollow`をレスト基準(`false`)で呼ぶ。`true`(合成基準、通常の
-  `loop`モードと同じ)のままだと、`v-sign.vrma`にheadボーンのトラックが無い場合
-  `mixer.update()`がheadBoneに触れず、毎フレームの`quaternion.multiply()`が
-  前フレームの結果に積み重なって頭部が際限なく回転し続けるバグになる
-  (Aboutにドックした状態で発生していた)。レスト基準にするとクリップ側の頭の
-  動きは犠牲になるが、安全を優先した。
-- **2Dテキストのフェード**: 見出し・吹き出し(`AboutIntro.tsx`)は`FadeIn`の
-  IntersectionObserverではなく、アバター移動と同じ進捗値から直接`opacity`を
-  設定する(移動の最後10%でフェードイン、逆方向で対称にフェードアウト)。
-  「ブログを読む」ボタンはこのフェード対象に含める(見出し・吹き出しと同じ
-  タイミングで現れないと視覚的に浮いて見えるため)。既存e2eテスト
-  (`home.spec.ts`・`navigation.spec.ts`)はこれに伴い、`#about`へスクロールしてから
-  可視性を確認するよう更新した。
-- **フォールバック**: モバイル・reduced-motionでは、Aboutは従来通りの丸型写真
-  アイコン(VRMアバターではない)のまま。Hero用の第2のアバターインスタンスを
-  増やさずに済み、リスクとスコープを最小化している。
-- **ロード中プレースホルダ**: showcase時、3Dの初期化待ち(§7 の`load`+アイドル待ち)と
-  `avatar.vrm`の読込完了までHero
-  スロットが空白になるのを避けるため、`AvatarTravelContext`の`avatarReady`
-  (`FloatingAvatar`が`createVrmScene()`解決時にtrueへ更新)がfalseの間、
-  `HeroAvatarDock`が`VrmFallback`(グラデーション球)を`absolute inset-0`で
-  表示する。ready後は`VrmCanvas.tsx`のロード完了と同じopacity遷移(700ms)で
-  フェードアウトする。`FloatingAvatar`のcanvasは`alpha: true`で透明なため、
-  読込中はこのフォールバックがcanvas越しに透けて見える。読込失敗時(catch)は
-  `avatarReady`がtrueにならないため、フォールバックが出続ける。
+- Outro は `live` の時だけ描画する(静的な表示では不要な余白になるため)。
+- About の吹き出し(`SpeechBubble`)は `live` の時だけ。それ以外は丸型写真と段落。
+- ワールド内の立ち位置は奥(-Z)へ蛇行して並ぶ。カメラの方位を立ち位置ごとに少し変えて、
+  移動したことが床のグリッドの流れで分かるようにしている。キーキャップは道筋とカメラ位置の
+  まわりを避けて配置する(レンズの直前に来ると画面いっぱいのぼやけた塊になるため)。
 
 ## 8. 禁止事項
 

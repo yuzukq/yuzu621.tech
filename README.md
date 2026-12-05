@@ -63,7 +63,8 @@ yuzu621.tech/
 │   │   ├── blog/                  # BlogIndex(一覧本体), BlogCard, BlogHeader(list/articleバリアント), CategoryTabs, Tag, TableOfContents(j/k操作), MobileToc, WorldSync
 │   │   ├── profile/                # Hero, About, Products(Grid/Card/Overlay), TechStack(Body/Showcase), Header, MobileNav, FadeIn 等
 │   │   ├── layouts/                # Footer
-│   │   ├── vrm/                    # createVrmScene(three.js本体), VrmCanvas, VrmFallback, VrmHeroSlot(CSR分離), VrmTechStackCanvas, Hero↔Aboutアバター移動(AvatarTravelContext/FloatingAvatar/HeroAvatarDock/AboutAvatarDock), 読み込み制御(vrmAssets/fetchVrmAsset/runWhenIdleAfterLoad/useVrmShowcaseConditions)
+│   │   ├── stage/                  # プロフィールの3Dの舞台(StageProvider/StageCanvas/Curtain/StageSlot, three/ 以下に演出・カメラ・アバター)
+│   │   ├── vrm/                    # VrmFallback, 読み込み制御(vrmAssets/fetchVrmAsset/runWhenIdleAfterLoad/useVrmShowcaseConditions)
 │   │   ├── ThemeToggle.tsx         # tech/dailyテーマの手動切替ボタン(localStorageに保存)
 │   │   └── ThemeSync.tsx           # プロフィールページのテーマ初期化・SPA遷移時の同期
 │   ├── data/                      # aboutme.ts / skills.ts / external-articles.ts(データドリブン、文言はここを編集。制作物データは`_products/`へ移行済み)
