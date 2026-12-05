@@ -1,7 +1,7 @@
 "use client"
 
 import type { SkillCategory } from "@/data/skills"
-import { useVrmShowcaseConditions } from "@/components/vrm/useVrmShowcaseConditions"
+import { useStage } from "@/components/stage/StageProvider"
 import FadeIn from "./FadeIn"
 import SectionHeading from "./SectionHeading"
 import TechStackShowcase from "./TechStackShowcase"
@@ -14,8 +14,8 @@ interface TechStackBodyProps {
 // 場合のみ使う。SSR/初回CSRは常にフォールバックの静的グリッドを描画する: これにより
 // hydrationミスマッチを避けつつ、no-js環境やクローラーにも全カテゴリの内容がそのまま届く
 export default function TechStackBody({ categories }: TechStackBodyProps) {
-  const { motionOK, allow3d, isWide } = useVrmShowcaseConditions()
-  const showcase = isWide && motionOK && allow3d
+  const stage = useStage()
+  const showcase = stage?.mode === "live" && stage.isWide
 
   if (showcase) {
     return (

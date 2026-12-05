@@ -3,6 +3,8 @@
 export interface AboutMe {
   icon: string;
   description: string;
+  /** Heroの名前の下に並べる「好きなもの」タグ */
+  interests: string[];
 }
 
 export const aboutMe: AboutMe = {
@@ -12,4 +14,5 @@ export const aboutMe: AboutMe = {
   身の回りのちょっとした不便を解決したり，面白さを届けられるようなワクワクする開発・技術が大好きです！
   広く浅く，興味を持ったものはとことん深く．いろいろやってます！
 `,
+  interests: ["VR / XR", "アバター", "自作キーボード", "HHKB", "初音ミク"],
 };

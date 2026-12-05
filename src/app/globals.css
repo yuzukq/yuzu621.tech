@@ -7,7 +7,9 @@
  * data-world 属性 + この変数群で行う。
  * ============================================================ */
 /* z-index スケール(コンポーネント側は下記のいずれかの値のみを使うこと):
- * 10   浮遊アバター(FloatingAvatar)
+ * 0    3Dの舞台(StageCanvas、fixed。本文の背後)
+ * 1    本文(main・フッター。舞台より手前に出す)
+ * 30   ロード中の幕(Curtain)
  * 40   ヘッダー(BlogHeader/ProfileHeader、sticky)
  * 50   モバイルドロワー(TerminalDrawer)
  * 1000 モーダル(ProductDetailOverlay)
@@ -180,6 +182,106 @@ body {
     scroll-behavior: auto !important;
     /* スナップの吸着(慣性の効いた自動スクロール)自体もモーションのため無効化する */
     scroll-snap-type: none !important;
+  }
+}
+
+/* ============================================================
+ * プロフィールの3D舞台 — DESIGN.md §7
+ * ============================================================ */
+/* イントロ中はHeroの文字を隠す。JSが付ける属性でだけ隠すので、SSR・no-JSでは常に見える */
+[data-hero-copy] {
+  transition: opacity 0.9s ease, transform 0.9s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+/* イントロでは幕の下にいるアバターがそのまま現れる。プレースホルダが遅れてフェードすると
+   体に重なって見えるため、即座に消す */
+html[data-stage-intro] [data-stage-placeholder] {
+  opacity: 0;
+  transition: none;
+}
+
+html[data-stage-intro] [data-hero-copy] {
+  opacity: 0;
+  transform: translateY(16px);
+}
+
+/* 幕は世界(tech/daily)で色を変えない: 舞台の小道具として常に同じ見た目にする */
+.curtain-fabric {
+  background:
+    linear-gradient(to bottom, rgb(0 0 0 / 0.45), transparent 28%, transparent 70%, rgb(0 0 0 / 0.3)),
+    repeating-linear-gradient(
+      90deg,
+      #072c2a 0px,
+      #0f5651 22px,
+      #1b8a82 40px,
+      #12645e 58px,
+      #072c2a 84px
+    );
+  box-shadow: 0 18px 40px rgb(0 0 0 / 0.35);
+}
+
+.curtain-valance {
+  height: 72px;
+  background:
+    radial-gradient(circle at 50% 0, #0b4440 62%, #e12885 63%, #e12885 66%, transparent 67%) 0 0 / 112px 72px repeat-x;
+  filter: drop-shadow(0 6px 6px rgb(0 0 0 / 0.35));
+}
+
+.curtain-hem {
+  height: 14px;
+  background: linear-gradient(to bottom, #b81f6c, #e12885 40%, #8f1754);
+}
+.curtain-hem::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  top: 100%;
+  height: 16px;
+  background: repeating-linear-gradient(90deg, #e12885 0 2px, transparent 2px 7px);
+  mask-image: linear-gradient(to bottom, black, transparent);
+}
+
+/* 自作キーボードのキーキャップ風。読込が進むと左から順に「押されて」光る */
+.curtain-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 0.5rem;
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: rgb(255 255 255 / 0.55);
+  background: linear-gradient(to bottom, #1d3b3a, #142a29);
+  box-shadow:
+    inset 0 -4px 0 rgb(0 0 0 / 0.35),
+    inset 0 1px 0 rgb(255 255 255 / 0.12),
+    0 2px 0 rgb(0 0 0 / 0.4);
+  transition:
+    transform 0.18s ease,
+    background 0.25s ease,
+    color 0.25s ease,
+    box-shadow 0.25s ease;
+}
+.curtain-key-space {
+  width: 3.5rem;
+}
+.curtain-key[data-lit="true"] {
+  transform: translateY(2px);
+  color: #062321;
+  background: linear-gradient(to bottom, #6fe3da, #39c5bb);
+  box-shadow:
+    inset 0 -2px 0 rgb(0 0 0 / 0.25),
+    0 0 18px rgb(57 197 187 / 0.55);
+}
+@media (max-width: 639px) {
+  .curtain-key {
+    width: 1.75rem;
+    height: 1.75rem;
+    font-size: 0.7rem;
+  }
+  .curtain-key-space {
+    width: 2.5rem;
   }
 }
 

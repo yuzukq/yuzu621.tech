@@ -1,17 +1,10 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
-import dynamic from "next/dynamic"
+import { useEffect, useRef } from "react"
 import type { SkillCategory } from "@/data/skills"
-import VrmFallback from "@/components/vrm/VrmFallback"
+import StageSlot from "@/components/stage/StageSlot"
+import { useStage } from "@/components/stage/StageProvider"
 import SectionHeading from "./SectionHeading"
-
-// three一式とTech Stack用のVRMAを、このセクションが画面に入る直前まで読み込まない。
-// next/dynamicは描画された時点で読み込みを始めるため、描画自体をisNearViewportで遅らせる
-const VrmTechStackCanvas = dynamic(() => import("@/components/vrm/VrmTechStackCanvas"), {
-  ssr: false,
-  loading: () => <VrmFallback />,
-})
 
 // 1カテゴリあたりに割り当てるスクロール量。小さいほどテンポが速くなる
 const VH_PER_CATEGORY = 50
@@ -23,8 +16,6 @@ const BOUNDARY_HYSTERESIS = 0.06
 const CARD_EXIT_DURATION_MS = 350
 const CARD_ENTER_DURATION_MS = 500
 const CARD_ENTER_DELAY_MS = 0
-// 1画面ぶん手前で読み込みを始め、セクションに着くまでにモデルを用意しておく
-const AVATAR_PRELOAD_ROOT_MARGIN = "100% 0px"
 
 interface TechStackShowcaseProps {
   categories: SkillCategory[]
@@ -34,29 +25,9 @@ export default function TechStackShowcase({ categories }: TechStackShowcaseProps
   const wrapperRef = useRef<HTMLDivElement>(null)
   const cardRefs = useRef<Array<HTMLDivElement | null>>([])
   const displayedIndexRef = useRef(0)
-  // VrmTechStackCanvas はこのrefを毎フレーム読むだけなので、更新してもReactの
-  // 再レンダーは発生しない(60fps更新をReact stateで行うと重くなるため)。値が
-  // 変わるたびpresent-card.vrmaを頭から再生し直すトリガーカウンタとして使う
-  const triggerTokenRef = useRef(0)
-  const [isNearViewport, setIsNearViewport] = useState(false)
-
-  useEffect(() => {
-    const wrapper = wrapperRef.current
-    if (!wrapper) return
-
-    // 一度読み込んだら画面外に出ても戻さない(再表示のたびにパースし直さないため)
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setIsNearViewport(true)
-          observer.disconnect()
-        }
-      },
-      { rootMargin: AVATAR_PRELOAD_ROOT_MARGIN },
-    )
-    observer.observe(wrapper)
-    return () => observer.disconnect()
-  }, [])
+  // 舞台はこのカウンタを毎フレーム読むだけなので、更新してもReactの再レンダーは
+  // 発生しない。値が変わるたびpresent-card.vrmaを頭から再生し直す
+  const triggerToken = useStage()?.inputs.techToken
 
   useEffect(() => {
     const wrapper = wrapperRef.current
@@ -97,7 +68,7 @@ export default function TechStackShowcase({ categories }: TechStackShowcaseProps
 
       if (nextDisplayed === prevDisplayed) return
       displayedIndexRef.current = nextDisplayed
-      triggerTokenRef.current += 1
+      if (triggerToken) triggerToken.current += 1
 
       cardRefs.current.forEach((el, i) => {
         if (!el) return
@@ -129,7 +100,7 @@ export default function TechStackShowcase({ categories }: TechStackShowcaseProps
       window.removeEventListener("resize", onScrollOrResize)
       if (frame !== 0) cancelAnimationFrame(frame)
     }
-  }, [categories.length])
+  }, [categories.length, triggerToken])
 
   return (
     <div
@@ -151,13 +122,7 @@ export default function TechStackShowcase({ categories }: TechStackShowcaseProps
           {/* 親(TechStack.tsx)が既に max-w-6xl + px-4 md:px-8 を適用済みのため、
               ここでは幅制約を重ねない。列幅はHeroのアバター(max-w-sm=24rem)に揃えた */}
           <div className="grid w-full grid-cols-[24rem_minmax(0,1fr)] items-center gap-12">
-            <div className="aspect-square w-full">
-              {isNearViewport ? (
-                <VrmTechStackCanvas triggerTokenRef={triggerTokenRef} />
-              ) : (
-                <VrmFallback />
-              )}
-            </div>
+            <StageSlot id="tech" className="h-[58dvh] w-full" />
 
             <div className="relative h-80">
               {categories.map((category, index) => (

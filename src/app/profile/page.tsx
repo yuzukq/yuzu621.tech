@@ -1,3 +1,5 @@
+import fs from "node:fs"
+import path from "node:path"
 import type { Metadata } from "next"
 import Footer from "@/components/layouts/Footer"
 import ThemeSync from "@/components/ThemeSync"
@@ -7,7 +9,9 @@ import Hero from "@/components/profile/Hero"
 import About from "@/components/profile/About"
 import Products from "@/components/profile/Products"
 import TechStack from "@/components/profile/TechStack"
-import AvatarTravelProvider from "@/components/vrm/AvatarTravelContext"
+import Outro from "@/components/profile/Outro"
+import StageProvider from "@/components/stage/StageProvider"
+import { getAllProducts } from "@/lib/products"
 import {
   SITE_NAME,
   DEFAULT_DESCRIPTION,
@@ -40,24 +44,40 @@ export const metadata: Metadata = {
   },
 }
 
-export default function ProfilePage() {
+// 読込進捗(展開後のバイト数)の分母。ビルド時に実ファイルから取り、差し替え時の更新漏れを防ぐ
+const FALLBACK_MODEL_BYTES = 13_316_748
+
+function readModelBytes(): number {
+  try {
+    return fs.statSync(path.join(process.cwd(), "public/models/avatar.vrm")).size
+  } catch {
+    return FALLBACK_MODEL_BYTES
+  }
+}
+
+export default async function ProfilePage() {
   const personJsonLd = buildPersonJsonLd({ sameAs: SAME_AS })
+  const products = await getAllProducts()
 
   return (
     <div className="flex min-h-dvh flex-col bg-bg">
       <ThemeSync />
       <ScrollSnapSync />
       <script {...jsonLdScriptProps(personJsonLd)} />
-      <ProfileHeader />
-      <main className="flex-1">
-        <AvatarTravelProvider>
+      <StageProvider modelBytes={readModelBytes()} productThumbnails={products.map((p) => p.thumbnail)}>
+        <ProfileHeader />
+        {/* 背後の3Dの舞台(z-0)より手前に置く */}
+        <main className="relative z-[1] flex-1">
           <Hero />
           <About />
-        </AvatarTravelProvider>
-        <Products />
-        <TechStack />
-      </main>
-      <Footer />
+          <Products />
+          <TechStack />
+          <Outro />
+        </main>
+        <div className="relative z-[1]">
+          <Footer />
+        </div>
+      </StageProvider>
     </div>
   )
 }
