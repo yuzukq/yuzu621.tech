@@ -2,11 +2,11 @@
 
 import { useEffect, useRef, useState, type RefObject } from "react"
 import { runWhenIdleAfterLoad } from "@/components/vrm/runWhenIdleAfterLoad"
-import type { CurtainBridge, StageHandle, StageInputs, StageMode } from "./types"
+import type { CurtainBridge, IntroKind, StageHandle, StageInputs, StageMode } from "./types"
 
 interface StageCanvasProps {
   mode: StageMode
-  playIntro: boolean
+  intro: Exclude<IntroKind, "none">
   modelBytes: number
   inputs: StageInputs
   curtainRef: RefObject<CurtainBridge | null>
@@ -21,7 +21,7 @@ interface StageCanvasProps {
 // 立つよう、カメラ側で構図を合わせる(canvas自体は動かさない)
 export default function StageCanvas({
   mode,
-  playIntro,
+  intro,
   modelBytes,
   inputs,
   curtainRef,
@@ -48,7 +48,7 @@ export default function StageCanvas({
       const stage = await createStage({
         canvas,
         mode,
-        playIntro,
+        intro,
         modelBytes,
         inputs,
         curtain: curtainRef.current,
@@ -82,7 +82,7 @@ export default function StageCanvas({
       stageRef.current = null
       onReady(false)
     }
-  }, [mode, playIntro, modelBytes, inputs, curtainRef, stageRef, onReady, onIntroDone, onFail])
+  }, [mode, intro, modelBytes, inputs, curtainRef, stageRef, onReady, onIntroDone, onFail])
 
   return (
     <canvas

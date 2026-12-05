@@ -196,7 +196,8 @@ export class AvatarRig {
     action.setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat, once ? 1 : Infinity)
     action.clampWhenFinished = once
     action.timeScale = timeScale
-    if (restart || slot.target === 0 || !action.isRunning()) {
+    // まだ見えている(フェードアウト中の)クリップを頭に戻すと、姿勢が1フレームで飛ぶ
+    if (restart || slot.weight === 0 || !action.isRunning()) {
       action.reset()
       action.play()
     }

@@ -1,6 +1,6 @@
 import * as THREE from "three"
 import { PRODUCTS_CLIPS, TECH_STACK_CLIPS } from "@/components/vrm/vrmAssets"
-import type { CurtainBridge, StageInputs, StationId } from "../types"
+import type { CurtainBridge, IntroKind, StageInputs, StationId } from "../types"
 import type { AvatarRig } from "./avatarRig"
 import { CameraRig, STAGE_FOV, distanceForFraming, shortestAngle, type CameraPose } from "./cameraRig"
 import { ProductPanels, type PanelTargets } from "./productPanels"
@@ -17,7 +17,6 @@ interface Station {
 // 横一列に並べると、移動が画面の横スライドにしか見えない
 const STATIONS: Record<StationId, Station> = {
   hero: { position: new THREE.Vector3(0, 0, -3.2), cameraYaw: 0.1, framing: "knees" },
-  about: { position: new THREE.Vector3(-2.6, 0, -5.8), cameraYaw: -0.22, framing: "knees" },
   products: { position: new THREE.Vector3(2.2, 0, -8.6), cameraYaw: 0.18, framing: "thigh" },
   tech: { position: new THREE.Vector3(-1.8, 0, -11.6), cameraYaw: -0.12, framing: "thigh" },
   outro: { position: new THREE.Vector3(0, 0, -14.2), cameraYaw: 0, framing: "full" },
@@ -42,10 +41,18 @@ export const CAMERA_SPOTS = [
 // 幕を支える両手・振る手が横に張り出す幅(m、余白込み)
 const INTRO_HAND_SPAN = 0.68
 const WALK_SPEED = 0.95 // m/s。walk.vrma の歩幅とテンポに合わせた値
-const MAX_TRAVEL_SEC = 3.2
+// 移動中もコンテンツは表示されている。歩き終わるのを待たせるとセクションが見づらくなる
+const MAX_TRAVEL_SEC = 1.3
+// 歩幅に合わせて足を速めるが、これ以上はバタバタして見えるので多少の滑りを許す
+const MAX_WALK_TIME_SCALE = 2
 const TURN_RATE = 7 // 1/s
 const PULSE_TIME_SCALE = 3 // present-card.vrma(2.7秒)をテンポよく見せる
 const PANEL_DOCK_DEPTH = 1.3 // m
+// curtain-lift.vrma で両手が頭上に届く時刻。その場で上げる時はスロットの枠内で手が画面上端まで
+// 届かないので、ここで手放して残りは幕自身に上がらせる
+const LIFT_RELEASE_SEC = 1.3
+// 幕は全面を覆った位置から始まる。しゃがんだ手の高さへ一瞬で跳ぶと裾がワープして見える
+const LIFT_HEM_BLEND_SEC = 0.45
 
 /** ease-in-out。演出の山を自然に見せるため、タイムラインの補間はすべてこれを通す */
 function smooth(t: number) {
@@ -55,6 +62,7 @@ function smooth(t: number) {
 
 type Phase =
   | { kind: "intro"; t: number; fired: Set<string> }
+  | { kind: "lift"; id: StationId; t: number }
   | { kind: "travel"; to: StationId; speed: number }
   | { kind: "station"; id: StationId; t: number }
 
@@ -97,18 +105,30 @@ export class Director {
 
   constructor(
     private readonly ctx: DirectorContext,
-    playIntro: boolean,
+    intro: IntroKind,
   ) {
     this.lastTechToken = ctx.inputs.techToken.current
-    if (playIntro) {
+    const active = this.activeStation()
+    if (intro === "full") {
       this.phase = { kind: "intro", t: 0, fired: new Set() }
       this.curtainAttached = true
       this.placeAt(INTRO_START, 0)
       this.introCloseUp(this.ctx.rig.goal)
       this.ctx.rig.snap()
       ctx.avatar.play("curtain-lift", { fade: 0, once: true })
+    } else if (intro === "lift" && active) {
+      this.phase = { kind: "lift", id: active, t: 0 }
+      this.curtainAttached = true
+      this.placeAt(STATIONS[active].position, 0)
+      this.stationPose(active, this.ctx.rig.goal, STATIONS[active].position)
+      this.faceCamera(true)
+      this.ctx.rig.snap()
+      ctx.avatar.play("curtain-lift", { fade: 0, once: true })
     } else {
-      const id = this.activeStation() ?? "hero"
+      // 立ち位置の無いセクション(モバイルの Products / Tech Stack)で開いた時は、幕を
+      // 持ち上げる役がいないので幕自身に上がらせる
+      if (intro === "lift") this.ctx.curtain?.liftAway()
+      const id = active ?? "hero"
       this.phase = { kind: "station", id, t: 0 }
       this.placeAt(STATIONS[id].position, 0)
       this.arrive(id)
@@ -119,12 +139,13 @@ export class Director {
     }
   }
 
+  /** 幕の下で既に立っている演出か(canvasをフェードインさせずに表示する必要がある) */
   get isIntro() {
-    return this.phase.kind === "intro"
+    return this.phase.kind === "intro" || this.phase.kind === "lift"
   }
 
   skipIntro() {
-    if (this.phase.kind !== "intro") return
+    if (this.phase.kind !== "intro" && this.phase.kind !== "lift") return
     this.releaseCurtain()
     const id = this.activeStation() ?? "hero"
     this.placeAt(STATIONS[id].position, this.yaw)
@@ -142,6 +163,8 @@ export class Director {
 
     if (this.phase.kind === "intro") {
       this.updateIntro(delta)
+    } else if (this.phase.kind === "lift") {
+      this.updateLift(delta)
     } else {
       this.updateStations(delta)
     }
@@ -267,7 +290,21 @@ export class Director {
   }
 
   /** 幕の裾を、持ち上げている手の位置に合わせる */
-  private trackCurtain(force: boolean) {
+  private updateLift(delta: number) {
+    const phase = this.phase as Extract<Phase, { kind: "lift" }>
+    phase.t += delta
+    const { avatar, rig } = this.ctx
+    this.stationPose(phase.id, rig.goal, STATIONS[phase.id].position)
+    if (this.curtainAttached) this.trackCurtain(phase.t > LIFT_RELEASE_SEC, smooth(phase.t / LIFT_HEM_BLEND_SEC))
+    if (phase.t >= (avatar.duration("curtain-lift") || 2.4)) {
+      this.phase = { kind: "station", id: phase.id, t: 0 }
+      this.arrive(phase.id)
+      this.finishIntro()
+    }
+  }
+
+  /** blend: 0 で全面を覆う位置、1 で手の位置 */
+  private trackCurtain(force: boolean, blend = 1) {
     const { avatar, rig, viewport, curtain } = this.ctx
     if (!curtain) {
       this.curtainAttached = false
@@ -282,7 +319,7 @@ export class Director {
       this.releaseCurtain()
       return
     }
-    curtain.setHem(Math.min(hem, viewport.height))
+    curtain.setHem(THREE.MathUtils.lerp(viewport.height, Math.min(hem, viewport.height), blend))
   }
 
   private releaseCurtain() {
@@ -311,7 +348,7 @@ export class Director {
   }
 
   private updateStations(delta: number) {
-    const phase = this.phase as Exclude<Phase, { kind: "intro" }>
+    const phase = this.phase as Extract<Phase, { kind: "travel" | "station" }>
     const { avatar, rig } = this.ctx
     const active = this.activeStation()
     this.ctx.setVisible(active !== null)
@@ -349,9 +386,6 @@ export class Director {
       this.faceCamera(false)
     }
 
-    if (station.id === "about" && station.t > 6 && avatar.current() === "v-sign") {
-      avatar.play("hero-idle", { fade: 0.8 })
-    }
     if (station.id === "outro" && station.t > avatar.duration("greet-wave") && avatar.current() === "greet-wave") {
       avatar.play("hero-idle", { fade: 0.6 })
     }
@@ -379,7 +413,7 @@ export class Director {
     const dist = avatar.root.position.distanceTo(STATIONS[to].position)
     const speed = Math.max(WALK_SPEED, dist / MAX_TRAVEL_SEC)
     this.phase = { kind: "travel", to, speed }
-    avatar.play("walk", { fade: 0.25, timeScale: speed / WALK_SPEED })
+    avatar.play("walk", { fade: 0.25, timeScale: Math.min(speed / WALK_SPEED, MAX_WALK_TIME_SCALE) })
     this.panels?.returnAll()
     this.productPhase = "rest"
     this.productIndex = -1
@@ -392,9 +426,6 @@ export class Director {
     switch (id) {
       case "hero":
         avatar.play("hero-idle", { fade: 0.5 })
-        break
-      case "about":
-        avatar.play("v-sign", { fade: 0.4, once: true })
         break
       case "outro":
         avatar.play("greet-wave", { fade: 0.4, once: true })

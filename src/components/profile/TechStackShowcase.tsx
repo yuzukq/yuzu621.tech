@@ -4,6 +4,8 @@ import { useEffect, useRef } from "react"
 import type { SkillCategory } from "@/data/skills"
 import StageSlot from "@/components/stage/StageSlot"
 import { useStage } from "@/components/stage/StageProvider"
+import ScrollStopMarkers from "./ScrollStopMarkers"
+import { SKILL_CATEGORY_TITLE_CLASS, SKILL_ITEM_CLASS, SKILL_LIST_CLASS } from "./profileStyles"
 import SectionHeading from "./SectionHeading"
 
 // 1カテゴリあたりに割り当てるスクロール量。小さいほどテンポが速くなる
@@ -105,14 +107,17 @@ export default function TechStackShowcase({ categories }: TechStackShowcaseProps
   return (
     <div
       ref={wrapperRef}
+      data-scroll-stop="section"
+      className="relative"
       style={{ height: `calc(${categories.length * VH_PER_CATEGORY}vh + 100dvh)` }}
     >
+      <ScrollStopMarkers count={categories.length} vhPerStep={VH_PER_CATEGORY} />
       {/* pt-20は他セクションの見出しがsticky headerの下に着地する余白(scroll-mt-20)と
           揃えている: 見出しブロックはshrink-0で常時表示し、アバター/カード列だけが
           残りの高さ(flex-1)内で中央寄せされる */}
       <div className="sticky top-0 flex h-dvh flex-col overflow-hidden pt-20">
         <div className="shrink-0">
-          <SectionHeading eyebrow="Tech Stack" title="技術スタック" />
+          <SectionHeading en="Tech Stack" title="技術スタック" />
           <p className="wrap-phrase mt-6 text-ink-muted">
             これまでに勉強したり開発で触れてきた技術スタック・ツールを、カテゴリ別にまとめています。
           </p>
@@ -124,7 +129,7 @@ export default function TechStackShowcase({ categories }: TechStackShowcaseProps
           <div className="grid w-full grid-cols-[24rem_minmax(0,1fr)] items-center gap-12">
             <StageSlot id="tech" className="h-[58dvh] w-full" />
 
-            <div className="relative h-80">
+            <div className="relative min-h-80">
               {categories.map((category, index) => (
                 <div
                   key={category.id}
@@ -132,18 +137,13 @@ export default function TechStackShowcase({ categories }: TechStackShowcaseProps
                     cardRefs.current[index] = el
                   }}
                   style={{ opacity: index === 0 ? 1 : 0 }}
-                  className="absolute inset-0 flex flex-col rounded-2xl border border-border bg-surface p-6 transition-[opacity,transform] ease-out will-change-[opacity,transform]"
+                  className="absolute inset-x-0 top-0 flex flex-col rounded-2xl border border-border bg-surface p-6 transition-[opacity,transform] ease-out will-change-[opacity,transform]"
                 >
-                  <h3 className="font-mono text-xs font-medium uppercase tracking-[0.2em] text-accent">
-                    <span aria-hidden="true">#</span> {category.label}
-                  </h3>
+                  <h3 className={SKILL_CATEGORY_TITLE_CLASS}>{category.label}</h3>
 
-                  <ul className="mt-5 flex flex-wrap gap-2">
+                  <ul className={SKILL_LIST_CLASS}>
                     {category.items.map((item) => (
-                      <li
-                        key={item}
-                        className="rounded-lg border border-border bg-surface-hover px-3 py-1.5 text-sm text-ink"
-                      >
+                      <li key={item} className={SKILL_ITEM_CLASS}>
                         {item}
                       </li>
                     ))}

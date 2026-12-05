@@ -1,13 +1,14 @@
 import { test, expect, type Page } from '@playwright/test';
 
-// 幕は 3D の読込を待つ間だけ降りる演出。読みたい人の邪魔をしないことを検証する
+// 幕はアバターの準備ができるまでページを覆う目隠し。読みたい人の邪魔をしないことと、
+// 上がらなくならないことを検証する
 
 const curtain = (page: Page) => page.locator('.curtain');
 
-// 幕は WebGL2 が無い環境では降ろさない(3Dで引き継げないため)
+// WebGL2 が無い環境ではアバターが出ないので、幕はすぐに外れる
 async function skipWithoutWebGL(page: Page) {
   const hasWebGL = await page.evaluate(() => !!document.createElement('canvas').getContext('webgl2'));
-  test.skip(!hasWebGL, 'WebGL2 が使えない環境では幕を降ろさない');
+  test.skip(!hasWebGL, 'WebGL2 が使えない環境では幕がすぐに外れる');
 }
 
 test.describe('ロード中の幕', () => {
@@ -15,17 +16,18 @@ test.describe('ロード中の幕', () => {
     await page.setViewportSize({ width: 1440, height: 900 });
   });
 
-  test('初回の訪問では幕が降り、読込の進捗を表示する', async ({ page }) => {
+  test('初回の訪問では幕が閉じた状態で表示され、読込の進捗を表示する', async ({ page }) => {
     await page.goto('/profile');
     await skipWithoutWebGL(page);
 
     await expect(curtain(page)).toHaveCount(1);
     await expect(curtain(page)).toHaveAttribute('role', 'status');
+    await expect(curtain(page)).toContainText('読み込み中');
     await expect(curtain(page)).toContainText('%');
     await expect(page.locator('html')).toHaveAttribute('data-stage-intro', 'playing');
   });
 
-  test('スクロールすると幕が上がり、Heroの文字が戻る', async ({ page }) => {
+  test('ホイールを回すと幕が上がり、Heroの文字が戻る', async ({ page }) => {
     await page.goto('/profile');
     await skipWithoutWebGL(page);
     await expect(curtain(page)).toHaveCount(1);
@@ -47,39 +49,52 @@ test.describe('ロード中の幕', () => {
     await expect(curtain(page)).toHaveCount(0);
   });
 
-  test('同じセッションで再訪問した時は幕を降ろさない', async ({ page }) => {
+  test('同じセッションで再訪問した時も幕で覆うが、Heroの文字は隠さない', async ({ page }) => {
     await page.goto('/profile');
     await skipWithoutWebGL(page);
     await expect(curtain(page)).toHaveCount(1);
 
     await page.reload();
-    // 判定はハイドレーション後に行われるため、少し待ってから存在しないことを確かめる
     await page.waitForLoadState('load');
-    await page.waitForTimeout(1000);
-    await expect(curtain(page)).toHaveCount(0);
+
+    await expect(curtain(page)).toHaveCount(1);
+    await expect(page.locator('html')).not.toHaveAttribute('data-stage-intro');
   });
 
-  test('アンカー付きで開いた時は幕を降ろさない', async ({ page }) => {
+  test('アンカー付きで開いた時は、アンカー先の位置のまま幕で覆う', async ({ page }) => {
     await page.goto('/profile#products');
+    await skipWithoutWebGL(page);
     await page.waitForLoadState('load');
-    await page.waitForTimeout(1000);
 
-    await expect(curtain(page)).toHaveCount(0);
+    await expect(curtain(page)).toHaveCount(1);
+    await expect(page.locator('html')).not.toHaveAttribute('data-stage-intro');
+    await expect(page.locator('#products').getByRole('heading').first()).toBeInViewport();
   });
 
-  test('prefers-reduced-motion では幕を降ろさない', async ({ page }) => {
+  test('prefers-reduced-motion では演技をせず、準備ができたら幕を外す', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.goto('/profile');
-    await page.waitForLoadState('load');
-    await page.waitForTimeout(1000);
+    await skipWithoutWebGL(page);
 
-    await expect(curtain(page)).toHaveCount(0);
+    await expect(page.locator('html')).not.toHaveAttribute('data-stage-intro');
+    await expect(curtain(page)).toHaveCount(0, { timeout: 30_000 });
+    await expect(page.locator('canvas[data-stage]')).toHaveCount(1);
   });
 
-  test('幕はSSRのHTMLに含まれない(JS無しでファーストビューを隠さない)', async ({ request }) => {
+  test('JSが動かない時は幕を出さず、Heroがそのまま見える', async ({ browser }) => {
+    const context = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 1440, height: 900 } });
+    const page = await context.newPage();
+    await page.goto('/profile');
+
+    await expect(curtain(page)).toBeHidden();
+    await expect(page.getByRole('heading', { level: 1, name: 'Yuzu' })).toBeVisible();
+    await context.close();
+  });
+
+  test('幕はSSRのHTMLに含まれる(仮表示が先に見えないようにする)', async ({ request }) => {
     const html = await (await request.get('/profile')).text();
 
-    expect(html).not.toContain('curtain');
+    expect(html).toContain('class="curtain ');
     expect(html).not.toContain('data-stage-intro');
   });
 });

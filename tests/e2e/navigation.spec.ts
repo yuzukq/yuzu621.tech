@@ -15,12 +15,10 @@ async function waitForScrollSettle(page: Page, startY: number) {
 }
 
 test.describe('ナビゲーション機能', () => {
-  test('About meセクションの「ブログを読む」ボタンでブログ一覧へ遷移できる', async ({ page }) => {
+  test('Heroの「ブログを読む」リンクでブログ一覧へ遷移できる', async ({ page }) => {
     await page.goto('/profile');
 
-    // 3Dの舞台がある時はこのボタンも吹き出しと一緒にフェードインするため、スクロールしてから確認する
-    await page.evaluate(() => document.getElementById('about')?.scrollIntoView({ block: 'start' }));
-    const blogButton = page.getByRole('button', { name: 'ブログを読む' });
+    const blogButton = page.locator('#hero').getByRole('link', { name: 'ブログを読む' });
     await expect(blogButton).toBeVisible();
     await blogButton.click();
 
@@ -49,27 +47,9 @@ test.describe('アンカーリンク機能', () => {
     await page.goto('/profile');
 
     await expect(page.getByRole('link', { name: 'Yuzu' })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'About' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Products' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Tech Stack' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Blog' })).toBeVisible();
-  });
-
-  test('アンカーリンクをクリックすると対象セクションまでスムーズスクロールする', async ({ page }) => {
-    await page.goto('/profile');
-
-    const initialScrollY = await page.evaluate(() => window.scrollY);
-
-    await page.getByRole('link', { name: 'About' }).click();
-
-    // smooth スクロールの完了を待つ(即時にアサートすると移動途中の座標を拾う)
-    await page.waitForTimeout(500);
-
-    const afterScrollY = await page.evaluate(() => window.scrollY);
-    expect(afterScrollY).toBeGreaterThan(initialScrollY);
-
-    const aboutHeading = page.locator('#about').getByRole('heading').first();
-    await expect(aboutHeading).toBeInViewport();
   });
 
   test('Productsセクションへのスクロールナビゲーション', async ({ page }) => {
@@ -138,7 +118,6 @@ test.describe('モバイルビュー - アンカーリンク機能', () => {
     const drawer = page.getByRole('dialog', { name: 'Page index' });
     await expect(drawer).toBeVisible();
 
-    await expect(drawer.getByRole('link', { name: 'About' })).toBeVisible();
     await expect(drawer.getByRole('link', { name: 'Products' })).toBeVisible();
     await expect(drawer.getByRole('link', { name: 'Tech Stack' })).toBeVisible();
     await expect(drawer.getByRole('link', { name: 'Blog' })).toBeVisible();

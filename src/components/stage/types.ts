@@ -1,7 +1,13 @@
-export type StationId = "hero" | "about" | "products" | "tech" | "outro"
+export type StationId = "hero" | "products" | "tech" | "outro"
 
 /** "live": 演出あり / "still": reduced-motion。Heroの静止した1枚だけを描く */
 export type StageMode = "live" | "still"
+
+/**
+ * 幕の上げ方。"full": 目の前で幕を押し上げ、手を振って奥のHeroまで歩く(セッションの初回)。
+ * "lift": 今いるセクションの立ち位置で幕を押し上げる。"none": 幕は既に上がっている
+ */
+export type IntroKind = "full" | "lift" | "none"
 
 /** 3D側から幕(DOM)を操作する窓口 */
 export interface CurtainBridge {
@@ -13,8 +19,6 @@ export interface CurtainBridge {
   liftAway(): void
   /** 幕がまだ降りていて、3Dに引き継げる状態か */
   isWaiting(): boolean
-  /** 降りきるまで待つ(降りている途中で持ち上げ始めると裾が飛ぶため) */
-  whenDown(): Promise<void>
 }
 
 /** DOMから3D側へ渡す、毎フレーム読まれる入力。React の再レンダーを起こさないよう ref で渡す */
@@ -32,7 +36,8 @@ export interface StageInputs {
 export interface StageOptions {
   canvas: HTMLCanvasElement
   mode: StageMode
-  playIntro: boolean
+  /** 幕が降りたままなら、どう上げるか。幕が既に上がっていれば無視される */
+  intro: Exclude<IntroKind, "none">
   modelBytes: number
   inputs: StageInputs
   curtain: CurtainBridge | null

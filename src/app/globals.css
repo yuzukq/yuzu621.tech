@@ -87,7 +87,6 @@
   /* fill-mode は both 必須: forwards だと animationDelay の待機中に素の状態
      (opacity:1)が見え、「一瞬見える→消える→フェードイン」の二重発火に見える */
   --animate-fade-in: fade-in 0.8s ease-out both;
-  --animate-vrm-float: vrm-float 6s ease-in-out infinite;
   /* モバイルドロワー用。開く時だけアニメーションし閉じるのは即座にunmountする
    * (Playwrightの可視性チェックが「閉じた直後」を見るため、閉じるアニメーション
    * を残すとチェックとレースする) */
@@ -113,16 +112,6 @@
   }
 }
 
-@keyframes vrm-float {
-  0%,
-  100% {
-    transform: translateY(0);
-  }
-  50% {
-    transform: translateY(-12px);
-  }
-}
-
 /* ============================================================
  * ベース
  * ============================================================ */
@@ -140,15 +129,6 @@ html {
        (rem基準の全サイズが追従するので、ここ一箇所の調整で全体に効く) */
     font-size: 106%;
   }
-}
-
-/* プロフィールページのセクションスナップ(DESIGN.md §7.6)。ブログとhtmlを
- * 共有するため html 全体には付けず、ScrollSnapSync が付与する
- * data-scroll-snap="profile" でスコープする。mandatory ではなく proximity:
- * About/Products のようにビューポートより長いセクションで内部の自由な
- * スクロールを妨げない */
-html[data-scroll-snap="profile"] {
-  scroll-snap-type: y proximity;
 }
 
 html,
@@ -180,8 +160,6 @@ body {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
-    /* スナップの吸着(慣性の効いた自動スクロール)自体もモーションのため無効化する */
-    scroll-snap-type: none !important;
   }
 }
 
@@ -192,16 +170,30 @@ body {
 [data-hero-copy] {
   transition: opacity 0.9s ease, transform 0.9s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
-/* イントロでは幕の下にいるアバターがそのまま現れる。プレースホルダが遅れてフェードすると
-   体に重なって見えるため、即座に消す */
-html[data-stage-intro] [data-stage-placeholder] {
-  opacity: 0;
-  transition: none;
-}
-
 html[data-stage-intro] [data-hero-copy] {
   opacity: 0;
   transform: translateY(16px);
+}
+
+/* 幕はSSRの時点から閉じている。JSが引き継がなかった(ハイドレーション失敗・チャンクの
+   取得失敗)場合でもページを覆い続けないよう、CSSだけで25秒後に上げる。JSが動けば
+   data-held を付けて止める(アニメーションはインラインの transform より優先されるため) */
+@keyframes curtain-give-up {
+  to {
+    transform: translateY(-110%);
+  }
+}
+.curtain {
+  animation: curtain-give-up 0.9s cubic-bezier(0.6, 0, 0.3, 1) 25s forwards;
+}
+.curtain[data-held] {
+  animation: none;
+}
+/* 全体の reduced-motion 規則は animation-delay を0にするため、そのままだと即座に上がる */
+@media (prefers-reduced-motion: reduce) {
+  .curtain:not([data-held]) {
+    animation-delay: 25s !important;
+  }
 }
 
 /* 幕は世界(tech/daily)で色を変えない: 舞台の小道具として常に同じ見た目にする */

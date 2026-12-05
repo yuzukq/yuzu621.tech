@@ -3,6 +3,7 @@
 import type { SkillCategory } from "@/data/skills"
 import { useStage } from "@/components/stage/StageProvider"
 import FadeIn from "./FadeIn"
+import { SKILL_CATEGORY_TITLE_CLASS, SKILL_ITEM_CLASS, SKILL_LIST_CLASS } from "./profileStyles"
 import SectionHeading from "./SectionHeading"
 import TechStackShowcase from "./TechStackShowcase"
 
@@ -27,7 +28,7 @@ export default function TechStackBody({ categories }: TechStackBodyProps) {
 
   return (
     <>
-      <SectionHeading eyebrow="Tech Stack" title="技術スタック" />
+      <SectionHeading en="Tech Stack" title="技術スタック" />
       <p className="wrap-phrase mt-6 text-ink-muted">
         これまでに勉強したり開発で触れてきた技術スタック・ツールを、カテゴリ別にまとめています。
       </p>
@@ -36,16 +37,11 @@ export default function TechStackBody({ categories }: TechStackBodyProps) {
         {categories.map((category, index) => (
           <FadeIn key={category.id} delay={index * 100} className="h-full">
             <div className="flex h-full flex-col rounded-2xl border border-border bg-surface p-6">
-              <h3 className="font-mono text-xs font-medium uppercase tracking-[0.2em] text-accent">
-                <span aria-hidden="true">#</span> {category.label}
-              </h3>
+              <h3 className={SKILL_CATEGORY_TITLE_CLASS}>{category.label}</h3>
 
-              <ul className="mt-5 flex flex-wrap gap-2">
+              <ul className={SKILL_LIST_CLASS}>
                 {category.items.map((item) => (
-                  <li
-                    key={item}
-                    className="rounded-lg border border-border bg-surface-hover px-3 py-1.5 text-sm text-ink"
-                  >
+                  <li key={item} className={SKILL_ITEM_CLASS}>
                     {item}
                   </li>
                 ))}

@@ -57,7 +57,7 @@ test.describe('VRM の読み込み', () => {
     await page.goto('/profile');
     await waitForIdleAfterLoad(page);
 
-    await expect(page.locator('#about').getByRole('img', { name: 'Profile Icon' })).toBeVisible();
+    await expect(page.locator('#hero').getByRole('img', { name: 'Profile Icon' })).toBeVisible();
     await expect(page.locator('canvas[data-stage]')).toHaveCount(0);
     await expect(page.locator('.curtain')).toHaveCount(0);
     // Tech Stack はショーケースの高さ指定 div ではなく、静的グリッドになる

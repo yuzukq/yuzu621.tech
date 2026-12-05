@@ -3,10 +3,9 @@ import path from "node:path"
 import type { Metadata } from "next"
 import Footer from "@/components/layouts/Footer"
 import ThemeSync from "@/components/ThemeSync"
-import ScrollSnapSync from "@/components/profile/ScrollSnapSync"
+import ScrollGlide from "@/components/profile/ScrollGlide"
 import ProfileHeader from "@/components/profile/ProfileHeader"
 import Hero from "@/components/profile/Hero"
-import About from "@/components/profile/About"
 import Products from "@/components/profile/Products"
 import TechStack from "@/components/profile/TechStack"
 import Outro from "@/components/profile/Outro"
@@ -62,14 +61,17 @@ export default async function ProfilePage() {
   return (
     <div className="flex min-h-dvh flex-col bg-bg">
       <ThemeSync />
-      <ScrollSnapSync />
+      <ScrollGlide />
       <script {...jsonLdScriptProps(personJsonLd)} />
+      {/* 幕は3Dが上げる。JSが動かなければ上げる役がいないので最初から出さない */}
+      <noscript>
+        <style>{`.curtain{display:none!important}`}</style>
+      </noscript>
       <StageProvider modelBytes={readModelBytes()} productThumbnails={products.map((p) => p.thumbnail)}>
         <ProfileHeader />
         {/* 背後の3Dの舞台(z-0)より手前に置く */}
         <main className="relative z-[1] flex-1">
           <Hero />
-          <About />
           <Products />
           <TechStack />
           <Outro />

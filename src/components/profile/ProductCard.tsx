@@ -1,5 +1,6 @@
 import Image from "next/image"
 import type { Product } from "@/lib/products"
+import { TECH_ITEM_CLASS, TECH_LIST_CLASS } from "./profileStyles"
 
 interface ProductCardProps {
   product: Product
@@ -11,7 +12,7 @@ export default function ProductCard({ product, onSelect }: ProductCardProps) {
     <button
       type="button"
       onClick={onSelect}
-      className="group flex h-full w-full flex-col overflow-hidden rounded-2xl border border-border bg-surface text-left transition-[transform,border-color,box-shadow] duration-[250ms] ease-out hover:-translate-y-0.5 hover:border-border-strong hover:shadow-glow"
+      className="group flex h-full w-full flex-col overflow-hidden rounded-2xl border border-border bg-surface text-left transition-[border-color] duration-200 hover:border-border-strong focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent"
     >
       <div className="relative aspect-video w-full overflow-hidden bg-surface-hover">
         <Image
@@ -30,16 +31,13 @@ export default function ProductCard({ product, onSelect }: ProductCardProps) {
           <p className="line-clamp-2 text-sm text-ink-muted">{product.description}</p>
         )}
 
-        <div className="mt-auto flex flex-wrap gap-2 pt-1">
+        <ul aria-label="使った技術" className={`mt-auto pt-1 ${TECH_LIST_CLASS}`}>
           {product.techStack.map((tech) => (
-            <span
-              key={tech}
-              className="rounded-lg border border-border bg-surface-hover px-2.5 py-1 font-mono text-xs text-ink-muted"
-            >
+            <li key={tech} className={TECH_ITEM_CLASS}>
               {tech}
-            </span>
+            </li>
           ))}
-        </div>
+        </ul>
       </div>
     </button>
   )

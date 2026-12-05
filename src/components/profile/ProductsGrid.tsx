@@ -27,7 +27,7 @@ export default function ProductsGrid({ products }: ProductsGridProps) {
         <ProductsShowcase products={products} onSelect={setSelected} />
       ) : (
         <>
-          <SectionHeading eyebrow="Products" title="制作物" />
+          <SectionHeading en="Products" title="制作物" />
           <p className="wrap-phrase mt-6 text-ink-muted">
             これまでに開発したプロダクトをご紹介します。各カードをクリックすると詳細情報をご確認いただけます。
           </p>

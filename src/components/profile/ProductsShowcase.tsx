@@ -5,6 +5,8 @@ import StageSlot from "@/components/stage/StageSlot"
 import { useStage } from "@/components/stage/StageProvider"
 import type { Product } from "@/lib/products"
 import SectionHeading from "./SectionHeading"
+import ScrollStopMarkers from "./ScrollStopMarkers"
+import { ARROW_CLASS, ARROW_LINK_CLASS, TECH_ITEM_CLASS, TECH_LIST_CLASS } from "./profileStyles"
 
 // 1プロダクトあたりのスクロール量。アバターが棚から取って手渡すまでの演技(約3秒)を
 // 見届けられる長さにする
@@ -65,10 +67,17 @@ export default function ProductsShowcase({ products, onSelect }: ProductsShowcas
   }, [inputs, products.length])
 
   return (
-    <div ref={wrapperRef} data-products-showcase style={{ height: `calc(${products.length * VH_PER_PRODUCT}vh + 100dvh)` }}>
+    <div
+      ref={wrapperRef}
+      data-products-showcase
+      data-scroll-stop="section"
+      className="relative"
+      style={{ height: `calc(${products.length * VH_PER_PRODUCT}vh + 100dvh)` }}
+    >
+      <ScrollStopMarkers count={products.length} vhPerStep={VH_PER_PRODUCT} />
       <div className="sticky top-0 flex h-dvh flex-col overflow-hidden pt-20">
         <div className="shrink-0">
-          <SectionHeading eyebrow="Products" title="制作物" />
+          <SectionHeading en="Products" title="制作物" />
           <p className="wrap-phrase mt-6 text-ink-muted">
             これまでに開発したプロダクトを、ひとつずつ手渡しでご紹介します。
           </p>
@@ -94,9 +103,10 @@ export default function ProductsShowcase({ products, onSelect }: ProductsShowcas
                       ref={(el) => {
                         dockRefs.current[i] = el
                       }}
-                      className="relative aspect-video w-full rounded-2xl border border-border-strong shadow-glow"
+                      className="relative aspect-video w-full rounded-2xl border border-border-strong"
                     />
-                    <div className="mt-5 flex flex-1 flex-col gap-3 rounded-2xl border border-border bg-surface/85 p-5 backdrop-blur-md">
+                    {/* 枠で囲わず、地の色だけ敷く(背後の3Dが透けると読みにくい) */}
+                    <div className="mt-4 flex flex-1 flex-col gap-3 bg-bg py-2">
                       <div className="flex items-baseline justify-between gap-4">
                         <h3 className="font-body text-xl font-bold text-ink">{product.title}</h3>
                         <span className="shrink-0 font-mono text-xs text-ink-faint">
@@ -106,23 +116,23 @@ export default function ProductsShowcase({ products, onSelect }: ProductsShowcas
                       {product.description && (
                         <p className="line-clamp-2 text-sm text-ink-muted">{product.description}</p>
                       )}
-                      <div className="flex flex-wrap gap-2">
+                      <ul aria-label="使った技術" className={TECH_LIST_CLASS}>
                         {product.techStack.map((tech) => (
-                          <span
-                            key={tech}
-                            className="rounded-lg border border-border bg-surface-hover px-2.5 py-1 font-mono text-xs text-ink-muted"
-                          >
+                          <li key={tech} className={TECH_ITEM_CLASS}>
                             {tech}
-                          </span>
+                          </li>
                         ))}
-                      </div>
+                      </ul>
                       <button
                         type="button"
                         tabIndex={active ? 0 : -1}
                         onClick={() => onSelect(product)}
-                        className="mt-auto self-start rounded-lg border border-border bg-surface px-5 py-2.5 text-sm font-medium text-ink transition-colors duration-200 hover:border-border-strong hover:text-accent"
+                        className={`mt-auto self-start ${ARROW_LINK_CLASS}`}
                       >
                         詳しく見る
+                        <span aria-hidden="true" className={ARROW_CLASS}>
+                          →
+                        </span>
                       </button>
                     </div>
                   </article>

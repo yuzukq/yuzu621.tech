@@ -4,17 +4,16 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import dynamic from "next/dynamic"
 import { useVrmShowcaseConditions } from "@/components/vrm/useVrmShowcaseConditions"
 import Curtain from "./Curtain"
-import type { CurtainBridge, StageHandle, StageInputs, StageMode, StationId } from "./types"
+import type { CurtainBridge, IntroKind, StageHandle, StageInputs, StageMode, StationId } from "./types"
 
 const StageCanvas = dynamic(() => import("./StageCanvas"), { ssr: false })
 
 const INTRO_SEEN_KEY = "stage-intro-seen"
-// スクロール復元やアンカー付きで開いた時は、すでに読みたい場所があるので幕を降ろさない
-const INTRO_MAX_START_SCROLL_Y = 40
-const INTERACTION_SCROLL_PX = 8
+// スクロール復元やアンカー付きで開いた時は、すでに読みたい場所があるので奥へ歩く演出はしない
+const FULL_INTRO_MAX_START_SCROLL_Y = 40
 
 interface StageContextValue {
-  /** null のときは3Dを使わない(データセーバー・低速回線・読込失敗・SSR/初回CSR) */
+  /** null のときは3Dを使わない(データセーバー・低速回線・WebGL2非対応・読込失敗・SSR/初回CSR) */
   mode: StageMode | null
   isWide: boolean
   ready: boolean
@@ -35,14 +34,22 @@ export function useStageSlot(id: StationId) {
   return useCallback((el: HTMLElement | null) => register?.(id, el), [register, id])
 }
 
-function canPlayIntro(): boolean {
+function supportsWebGL2(): boolean {
+  const gl = document.createElement("canvas").getContext("webgl2")
+  gl?.getExtension("WEBGL_lose_context")?.loseContext()
+  return !!gl
+}
+
+function chooseIntro(): Exclude<IntroKind, "none"> {
+  let seen = false
   try {
-    if (sessionStorage.getItem(INTRO_SEEN_KEY)) return false
+    seen = !!sessionStorage.getItem(INTRO_SEEN_KEY)
+    sessionStorage.setItem(INTRO_SEEN_KEY, "1")
   } catch {
-    // ストレージが使えない環境(プライベートモード等)では毎回演じる
+    // ストレージが使えない環境(プライベートモード等)では毎回初回として扱う
   }
-  if (window.location.hash || window.scrollY > INTRO_MAX_START_SCROLL_Y) return false
-  return !!document.createElement("canvas").getContext("webgl2")
+  if (seen || window.location.hash || window.scrollY > FULL_INTRO_MAX_START_SCROLL_Y) return "lift"
+  return "full"
 }
 
 interface StageProviderProps {
@@ -53,15 +60,15 @@ interface StageProviderProps {
 }
 
 export default function StageProvider({ children, modelBytes, productThumbnails }: StageProviderProps) {
-  const { motionOK, allow3d, isWide } = useVrmShowcaseConditions()
+  const { motionOK, allow3d, isWide, evaluated } = useVrmShowcaseConditions()
   const [failed, setFailed] = useState(false)
   const [ready, setReady] = useState(false)
-  const mode: StageMode | null = !allow3d || failed ? null : motionOK ? "live" : "still"
+  const mode: StageMode | null = !evaluated || !allow3d || failed ? null : motionOK ? "live" : "still"
 
-  // null: 未判定。live で初めて判定し、その後は変えない(幕を降ろすかはページを開いた瞬間だけで決まる)
-  const [playIntro, setPlayIntro] = useState<boolean | null>(null)
-  const [introActive, setIntroActive] = useState(false)
-  const [curtainMounted, setCurtainMounted] = useState(false)
+  // live で初めて決め、その後は変えない(どう幕を上げるかはページを開いた瞬間だけで決まる)
+  const [intro, setIntro] = useState<Exclude<IntroKind, "none"> | null>(null)
+  const [heroHidden, setHeroHidden] = useState(false)
+  const [curtainMounted, setCurtainMounted] = useState(true)
   const curtainRef = useRef<CurtainBridge | null>(null)
   const stageRef = useRef<StageHandle | null>(null)
 
@@ -83,62 +90,65 @@ export default function StageProvider({ children, modelBytes, productThumbnails 
   )
 
   useEffect(() => {
-    if (mode !== "live" || playIntro !== null) return
-    const play = canPlayIntro()
-    setPlayIntro(play)
-    if (!play) return
-    try {
-      sessionStorage.setItem(INTRO_SEEN_KEY, "1")
-    } catch {
-      // 保存できなくても演出は続ける
-    }
-    setIntroActive(true)
-    setCurtainMounted(true)
-  }, [mode, playIntro])
+    if (!supportsWebGL2()) setFailed(true)
+  }, [])
 
-  // 幕が降りている間とイントロ中は、Heroの文字を隠す(アバターの顔に重なるため)
+  // アバターが出てこない環境では、幕を上げる役がいないのでその場で外す
+  useEffect(() => {
+    if (evaluated && mode === null) setCurtainMounted(false)
+  }, [evaluated, mode])
+
+  useEffect(() => {
+    if (mode !== "live" || intro !== null) return
+    const kind = chooseIntro()
+    setIntro(kind)
+    if (kind === "full") setHeroHidden(true)
+  }, [mode, intro])
+
+  // reduced-motion では演技をしないので、準備ができたら幕だけ上げる
+  useEffect(() => {
+    if (mode === "still" && ready) curtainRef.current?.liftAway()
+  }, [mode, ready])
+
+  // 目の前で幕を上げる演出の間は、Heroの文字を隠す(アバターの顔に重なるため)
   useEffect(() => {
     const root = document.documentElement
-    if (introActive) root.dataset.stageIntro = "playing"
+    if (heroHidden) root.dataset.stageIntro = "playing"
     else delete root.dataset.stageIntro
     return () => {
       delete root.dataset.stageIntro
     }
-  }, [introActive])
+  }, [heroHidden])
 
-  const endIntro = useCallback(() => setIntroActive(false), [])
+  const endIntro = useCallback(() => setHeroHidden(false), [])
 
-  // 読みたい人の邪魔をしない: スクロール・ホイール・キー・クリックのどれかで演出を打ち切る
+  // 読みたい人の邪魔をしない: ホイール・タッチ・キー・クリックのどれかで演出を打ち切る。
+  // scroll イベントは見ない: アンカーやスクロール位置の復元による自動スクロールでも発火する
+  const interruptible = curtainMounted || heroHidden
   useEffect(() => {
-    if (!introActive) return
-    const startY = window.scrollY
+    if (!interruptible) return
     function skip() {
       if (stageRef.current) stageRef.current.skipIntro()
       else curtainRef.current?.liftAway()
-      setIntroActive(false)
-    }
-    function onScroll() {
-      if (Math.abs(window.scrollY - startY) > INTERACTION_SCROLL_PX) skip()
+      setHeroHidden(false)
     }
     const options = { passive: true } as const
-    window.addEventListener("scroll", onScroll, options)
     window.addEventListener("wheel", skip, options)
     window.addEventListener("touchmove", skip, options)
     window.addEventListener("keydown", skip)
     window.addEventListener("pointerdown", skip, options)
     return () => {
-      window.removeEventListener("scroll", onScroll)
       window.removeEventListener("wheel", skip)
       window.removeEventListener("touchmove", skip)
       window.removeEventListener("keydown", skip)
       window.removeEventListener("pointerdown", skip)
     }
-  }, [introActive])
+  }, [interruptible])
 
   const handleFail = useCallback(() => {
     curtainRef.current?.liftAway()
     setFailed(true)
-    setIntroActive(false)
+    setHeroHidden(false)
   }, [])
 
   const value = useMemo(
@@ -146,8 +156,7 @@ export default function StageProvider({ children, modelBytes, productThumbnails 
     [mode, isWide, ready, registerSlot, inputs],
   )
 
-  // still は判定待ちが無い。live はイントロを演じるかが決まってから初期化する
-  const canStart = mode === "still" || (mode === "live" && playIntro !== null)
+  const canStart = mode === "still" || (mode === "live" && intro !== null)
 
   return (
     <StageContext.Provider value={value}>
@@ -155,7 +164,7 @@ export default function StageProvider({ children, modelBytes, productThumbnails 
       {mode && canStart && (
         <StageCanvas
           mode={mode}
-          playIntro={playIntro ?? false}
+          intro={intro ?? "lift"}
           modelBytes={modelBytes}
           inputs={inputs}
           curtainRef={curtainRef}
@@ -170,8 +179,8 @@ export default function StageProvider({ children, modelBytes, productThumbnails 
           ref={curtainRef}
           onGone={() => {
             setCurtainMounted(false)
-            // 3Dの引き継ぎ無しに上がった(スキップ・タイムアウト)ならイントロも終わり
-            if (!stageRef.current) setIntroActive(false)
+            // 3Dの引き継ぎ無しに上がった(スキップ・タイムアウト)なら、Heroの文字も戻す
+            if (!stageRef.current) setHeroHidden(false)
           }}
         />
       )}

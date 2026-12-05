@@ -20,7 +20,7 @@ const MODEL_PROGRESS_SHARE = 0.88
 export async function createStage({
   canvas,
   mode,
-  playIntro,
+  intro,
   modelBytes,
   inputs,
   curtain,
@@ -56,9 +56,6 @@ export async function createStage({
     throw error
   }
 
-  const wantsIntro = mode === "live" && playIntro && curtain !== null
-  if (wantsIntro) await curtain.whenDown()
-
   const rig = new CameraRig()
   scene.add(rig.camera)
   const world = new World(STAGE_PATH, CAMERA_SPOTS)
@@ -92,7 +89,7 @@ export async function createStage({
       scene,
     },
     // 読込中にスクロール等で幕が自分から上がっていたら、イントロは演じない
-    wantsIntro && curtain.isWaiting(),
+    mode === "live" && curtain?.isWaiting() ? intro : "none",
   )
 
   if (director.isIntro) {
