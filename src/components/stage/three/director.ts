@@ -56,6 +56,11 @@ const PANEL_DOCK_DEPTH = 1.3 // m
 const LIFT_RELEASE_SEC = 1.3
 // 幕は全面を覆った位置から始まる。しゃがんだ手の高さへ一瞬で跳ぶと裾がワープして見える
 const LIFT_HEM_BLEND_SEC = 0.45
+// 持ち上げの途中で手が少し沈んだだけでは手放さない
+const HEM_RELEASE_DROP_PX = 24
+// 手が下がったかを見始めるまでの秒数。最初の数フレームはクリップが当たる前の姿勢で、
+// 手の高さが実際より高く出る
+const HEM_WATCH_AFTER_SEC = 0.5
 
 /** ease-in-out。演出の山を自然に見せるため、タイムラインの補間はすべてこれを通す */
 function smooth(t: number) {
@@ -102,6 +107,8 @@ export class Director {
   /** 前フレームで舞台を隠していたか(どのセクションにも立ち位置が無い) */
   private hidden = false
   private curtainAttached = false
+  /** 裾の最も高い位置(px)。手が下がり始めたら手放す */
+  private highestHem = Infinity
   private readonly tmp = new THREE.Vector3()
   private readonly tmp2 = new THREE.Vector2()
   private readonly yAxis = new THREE.Vector3(0, 1, 0)
@@ -237,7 +244,7 @@ export class Director {
     const revealAt = poseStart + 0.9
     const endAt = poseStart + 2.4
 
-    if (this.curtainAttached) this.trackCurtain(t > lift + 0.3)
+    if (this.curtainAttached) this.trackCurtain(t > lift + 0.3, 1, t > HEM_WATCH_AFTER_SEC)
 
     if (t >= greetStart) {
       once("greet", () => avatar.play("greet-near", { fade: 0.35, once: true }))
@@ -298,7 +305,13 @@ export class Director {
     phase.t += delta
     const { avatar, rig } = this.ctx
     this.stationPose(phase.id, rig.goal, STATIONS[phase.id].position)
-    if (this.curtainAttached) this.trackCurtain(phase.t > LIFT_RELEASE_SEC, smooth(phase.t / LIFT_HEM_BLEND_SEC))
+    if (this.curtainAttached) {
+      this.trackCurtain(
+        phase.t > LIFT_RELEASE_SEC,
+        smooth(phase.t / LIFT_HEM_BLEND_SEC),
+        phase.t > Math.max(LIFT_HEM_BLEND_SEC, HEM_WATCH_AFTER_SEC),
+      )
+    }
     if (phase.t >= (avatar.duration("curtain-lift") || 2.4)) {
       this.phase = { kind: "station", id: phase.id, t: 0 }
       this.arrive(phase.id)
@@ -307,7 +320,7 @@ export class Director {
   }
 
   /** blend: 0 で全面を覆う位置、1 で手の位置 */
-  private trackCurtain(force: boolean, blend = 1) {
+  private trackCurtain(force: boolean, blend = 1, watchLowering = true) {
     const { avatar, rig, viewport, curtain } = this.ctx
     if (!curtain) {
       this.curtainAttached = false
@@ -318,10 +331,15 @@ export class Director {
     this.tmp.y += 0.1
     rig.camera.updateMatrixWorld()
     const hem = rig.project(this.tmp, viewport.width, viewport.height, this.tmp2).y
-    if (hem <= 0 || force) {
+    // 縦長の画面ではカメラが引いているため、手が画面の上端まで届かない。腕を下ろし始めても
+    // 付いていくと、上がった画用紙が顔の前へ下りてくる
+    const lowering =
+      watchLowering && this.highestHem < viewport.height * 0.5 && hem > this.highestHem + HEM_RELEASE_DROP_PX
+    if (hem <= 0 || force || lowering) {
       this.releaseCurtain()
       return
     }
+    if (watchLowering) this.highestHem = Math.min(this.highestHem, hem)
     curtain.setHem(THREE.MathUtils.lerp(viewport.height, Math.min(hem, viewport.height), blend))
   }
 

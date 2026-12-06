@@ -20,6 +20,18 @@
   --brand-zenn: #3ea8ff;
 }
 
+/* ロード中の幕(紙芝居の画用紙)。現実の紙の小道具なので、世界で色を変えない */
+:root {
+  --curtain-paper: #f2ebdb;
+  --curtain-paper-edge: #d8ccb2;
+  --curtain-paper-shade: #b9ab8e;
+  --curtain-pencil: #4a463f;
+  --curtain-marker: #ef5a52;
+  --curtain-marker-outline: #fffaf0;
+  --curtain-wash-teal: rgb(124 192 186 / 0.62);
+  --curtain-wash-blue: rgb(132 172 212 / 0.55);
+}
+
 [data-world="tech"] {
   --bg: #0c1214;
   --surface: #121a1d;
@@ -196,85 +208,63 @@ html[data-stage-intro] [data-hero-copy] {
   }
 }
 
-/* 幕は世界(tech/daily)で色を変えない: 舞台の小道具として常に同じ見た目にする */
-.curtain-fabric {
-  background:
-    linear-gradient(to bottom, rgb(0 0 0 / 0.45), transparent 28%, transparent 70%, rgb(0 0 0 / 0.3)),
-    repeating-linear-gradient(
-      90deg,
-      #072c2a 0px,
-      #0f5651 22px,
-      #1b8a82 40px,
-      #12645e 58px,
-      #072c2a 84px
-    );
-  box-shadow: 0 18px 40px rgb(0 0 0 / 0.35);
+/* 紙芝居の画用紙。紙目は小さなノイズのタイル、縁の水彩は重ねた楕円のぼかしで描く
+   (全画面にSVGフィルタを掛けると、最初の描画でモバイルが重くなるため) */
+.curtain-paper {
+  background-color: var(--curtain-paper);
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.3 0 0 0 0 0.26 0 0 0 0 0.2 0 0 0 0.16 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"),
+    radial-gradient(ellipse 22% 34% at 0% 18%, var(--curtain-wash-blue), transparent 72%),
+    radial-gradient(ellipse 14% 22% at 3% 36%, var(--curtain-wash-teal), transparent 70%),
+    radial-gradient(ellipse 26% 30% at 0% 92%, var(--curtain-wash-teal), transparent 70%),
+    radial-gradient(ellipse 34% 20% at 18% 100%, var(--curtain-wash-blue), transparent 72%),
+    radial-gradient(ellipse 30% 36% at 100% 84%, var(--curtain-wash-teal), transparent 70%),
+    radial-gradient(ellipse 20% 16% at 82% 100%, var(--curtain-wash-blue), transparent 70%),
+    radial-gradient(ellipse 18% 12% at 30% 0%, var(--curtain-wash-blue), transparent 70%);
+  /* 持ち上げた時、画用紙の影がページに落ちる */
+  box-shadow: 0 22px 36px rgb(0 0 0 / 0.28);
 }
 
-.curtain-valance {
-  height: 72px;
-  background:
-    radial-gradient(circle at 50% 0, #0b4440 62%, #e12885 63%, #e12885 66%, transparent 67%) 0 0 / 112px 72px repeat-x;
-  filter: drop-shadow(0 6px 6px rgb(0 0 0 / 0.35));
+/* アバターが手で支える下辺。厚紙の小口に見せる(手の位置と一致させるため、要素の外には何も垂らさない) */
+.curtain-edge {
+  height: 10px;
+  background: linear-gradient(to bottom, var(--curtain-paper-edge), var(--curtain-paper-shade));
+  box-shadow: inset 0 1px 0 var(--curtain-marker-outline);
 }
 
-.curtain-hem {
-  height: 14px;
-  background: linear-gradient(to bottom, #b81f6c, #e12885 40%, #8f1754);
-}
-.curtain-hem::after {
-  content: "";
-  position: absolute;
-  inset-inline: 0;
-  top: 100%;
-  height: 16px;
-  background: repeating-linear-gradient(90deg, #e12885 0 2px, transparent 2px 7px);
-  mask-image: linear-gradient(to bottom, black, transparent);
+/* 油性マーカーの手書き文字。白いフチは文字の外側にだけ付ける */
+.curtain-lettering {
+  font-family: var(--font-body);
+  font-weight: 900;
+  font-size: clamp(2.1rem, 10.5vw, 6.25rem);
+  line-height: 1;
+  color: var(--curtain-marker);
+  -webkit-text-stroke: 0.14em var(--curtain-marker-outline);
+  paint-order: stroke fill;
+  filter: drop-shadow(0 2px 0 color-mix(in srgb, var(--curtain-pencil) 14%, transparent));
 }
 
-/* 自作キーボードのキーキャップ風。読込が進むと左から順に「押されて」光る */
-.curtain-key {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 2.25rem;
-  height: 2.25rem;
-  border-radius: 0.5rem;
-  font-family: var(--font-mono);
-  font-size: 0.8rem;
-  font-weight: 600;
-  color: rgb(255 255 255 / 0.55);
-  background: linear-gradient(to bottom, #1d3b3a, #142a29);
-  box-shadow:
-    inset 0 -4px 0 rgb(0 0 0 / 0.35),
-    inset 0 1px 0 rgb(255 255 255 / 0.12),
-    0 2px 0 rgb(0 0 0 / 0.4);
-  transition:
-    transform 0.18s ease,
-    background 0.25s ease,
-    color 0.25s ease,
-    box-shadow 0.25s ease;
+.curtain-note {
+  color: var(--curtain-pencil);
 }
-.curtain-key-space {
-  width: 3.5rem;
+
+/* 手描きの枠。上辺はヘッダー(幕より手前)の下から、下辺は小口(.curtain-edge)の分だけ上げる */
+.curtain-frame {
+  --frame-gap: clamp(14px, 4vmin, 40px);
+  inset: calc(4.5rem + var(--frame-gap)) var(--frame-gap) calc(var(--frame-gap) + 10px);
 }
-.curtain-key[data-lit="true"] {
-  transform: translateY(2px);
-  color: #062321;
-  background: linear-gradient(to bottom, #6fe3da, #39c5bb);
-  box-shadow:
-    inset 0 -2px 0 rgb(0 0 0 / 0.25),
-    0 0 18px rgb(57 197 187 / 0.55);
+
+.curtain-ink {
+  fill: none;
+  stroke: var(--curtain-pencil);
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
-@media (max-width: 639px) {
-  .curtain-key {
-    width: 1.75rem;
-    height: 1.75rem;
-    font-size: 0.7rem;
-  }
-  .curtain-key-space {
-    width: 2.5rem;
-  }
+
+.curtain-pencil-line {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  transition: stroke-dashoffset 0.35s ease-out;
 }
 
 /* ============================================================
