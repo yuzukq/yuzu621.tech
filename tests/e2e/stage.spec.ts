@@ -38,6 +38,20 @@ test.describe('ロード中の幕', () => {
     await expect(page.locator('html')).not.toHaveAttribute('data-stage-intro');
   });
 
+  test('幕が下りている間はヘッダーが透明になり、幕が上がると元に戻る', async ({ page }) => {
+    await page.goto('/profile');
+    await skipWithoutWebGL(page);
+    await expect(curtain(page)).toHaveCount(1);
+    const header = page.locator('[data-profile-header]');
+    const background = () => header.evaluate((el) => getComputedStyle(el).backgroundColor);
+
+    expect(await background()).toBe('rgba(0, 0, 0, 0)');
+
+    await page.mouse.wheel(0, 600);
+    await expect(curtain(page)).toHaveCount(0);
+    await expect.poll(background).not.toBe('rgba(0, 0, 0, 0)');
+  });
+
   test('幕の上からでもヘッダーのリンクを押せる', async ({ page }) => {
     await page.goto('/profile');
     await skipWithoutWebGL(page);

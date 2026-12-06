@@ -10,7 +10,10 @@ const NAV_ITEMS = [
 
 export default function ProfileHeader() {
   return (
-    <header className="sticky top-0 z-40 border-b border-border bg-bg/70 backdrop-blur-md">
+    <header
+      data-profile-header
+      className="sticky top-0 z-40 border-b border-border bg-bg/70 backdrop-blur-md transition-[background-color,border-color] duration-300"
+    >
       <div className="mx-auto flex max-w-6xl items-center gap-4 px-4 py-4 md:px-8">
         <NextLink
           href="#hero"

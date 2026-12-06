@@ -42,6 +42,7 @@ export default function Curtain({ ref, onGone }: CurtainProps) {
         const el = rootRef.current
         if (!el || stateRef.current === "lifting") return
         stateRef.current = "lifting"
+        el.dataset.state = "lifting"
         el.style.transition = `transform ${LIFT_MS}ms cubic-bezier(0.6, 0, 0.3, 1)`
         el.style.transform = "translateY(-110%)"
         window.setTimeout(() => onGoneRef.current(), LIFT_MS + 50)
@@ -81,6 +82,7 @@ export default function Curtain({ ref, onGone }: CurtainProps) {
     const giveUpTimer = window.setTimeout(() => {
       if (stateRef.current !== "down") return
       stateRef.current = "lifting"
+      el.dataset.state = "lifting"
       el.style.transition = `transform ${LIFT_MS}ms cubic-bezier(0.6, 0, 0.3, 1)`
       el.style.transform = "translateY(-110%)"
       window.setTimeout(() => onGoneRef.current(), LIFT_MS + 50)

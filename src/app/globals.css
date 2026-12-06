@@ -225,6 +225,18 @@ html[data-stage-intro] [data-hero-copy] {
   box-shadow: 0 22px 36px rgb(0 0 0 / 0.28);
 }
 
+/* 幕が下りている間、ヘッダーは画用紙の上に文字だけを置く。紙は世界で色を変えないので、
+   文字色も紙に合わせる。JSが動かない時は幕を出さないため、scripting で限る */
+@media (scripting: enabled) {
+  html:has(.curtain:not([data-state="lifting"])) [data-profile-header] {
+    --ink: var(--curtain-pencil);
+    --ink-muted: color-mix(in srgb, var(--curtain-pencil) 78%, transparent);
+    background-color: transparent;
+    border-color: transparent;
+    backdrop-filter: none;
+  }
+}
+
 /* アバターが手で支える下辺。厚紙の小口に見せる(手の位置と一致させるため、要素の外には何も垂らさない) */
 .curtain-edge {
   height: 10px;
