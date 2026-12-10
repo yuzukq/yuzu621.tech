@@ -40,3 +40,5 @@ VRMA 1.0 ファイルです。無い/読めない場合は、
 | `greet-wave.vrma` | Outro で腕を上げて大きく手を振って見送る |
 | `tech-idle.vrma` | Tech Stack(lg 以上)でループ再生する待機モーション |
 | `present-card.vrma` | Tech Stack でカテゴリが切り替わるたびに頭から再生する、カードを差し出す演技 |
+| `keyboard-show.vrma` | Keyboard セクションで、組み上がった分割キーボードの左右を両手で持ち上げてカメラに見せる(最終フレームで静止、約2.4秒) |
+| `keyboard-hold.vrma` | `keyboard-show` の終端と同じ手の位置を保ったまま、呼吸と微かな頭の揺れだけを入れて持ち続けるループ(約4秒) |

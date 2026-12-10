@@ -11,6 +11,8 @@ export type ClipName =
   | "present-push"
   | "tech-idle"
   | "present-card"
+  | "keyboard-show"
+  | "keyboard-hold"
 
 export const CLIP_URLS: Record<ClipName, string> = {
   "curtain-lift": "/models/curtain-lift.vrma",
@@ -23,6 +25,8 @@ export const CLIP_URLS: Record<ClipName, string> = {
   "present-push": "/models/present-push.vrma",
   "tech-idle": "/models/tech-idle.vrma",
   "present-card": "/models/present-card.vrma",
+  "keyboard-show": "/models/keyboard-show.vrma",
+  "keyboard-hold": "/models/keyboard-hold.vrma",
 }
 
 // セクションに近づくまで取得しないクリップ群。ファーストビューの演出に要るものだけを
@@ -30,4 +34,5 @@ export const CLIP_URLS: Record<ClipName, string> = {
 export const INTRO_CLIPS: ClipName[] = ["curtain-lift", "greet-near", "walk", "v-sign", "hero-idle"]
 export const PRODUCTS_CLIPS: ClipName[] = ["carry-hold", "present-push"]
 export const TECH_STACK_CLIPS: ClipName[] = ["tech-idle", "present-card"]
+export const KEYBOARD_CLIPS: ClipName[] = ["keyboard-show", "keyboard-hold"]
 export const OUTRO_CLIPS: ClipName[] = ["greet-wave"]
