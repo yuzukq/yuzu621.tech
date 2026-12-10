@@ -96,6 +96,10 @@ const HEM_RELEASE_DROP_PX = 24
 // 手の高さが実際より高く出る
 const HEM_WATCH_AFTER_SEC = 0.5
 
+// 隣のセクションが画面のこの割合まで入ってきたら消し始める / ここまで戻ったら出し直す
+const KEYBOARD_LEAVE_INTRUSION = 0.12
+const KEYBOARD_SETTLE_INTRUSION = 0.03
+
 // 幕が上がりきる(約0.8秒)までの間。この間にシェーダのコンパイルが入ると幕が途中で止まって見える
 const KEYBOARD_LOAD_DELAY_MS = 1000
 
@@ -738,6 +742,12 @@ export class Director {
     if (!keyboard?.loaded) return
     if (keyboard.completed) this.keyboardBuilt = true
 
+    // 次のセクションへ移る判定(画面中央)を待つと、カメラが歩きに付いて行った後に消えて見えない。
+    // セクションが動き出した時点で消し始め、戻ってきたら手に持った姿で出し直す
+    const placement = this.keyboardSectionPlacement()
+    if (placement === "leaving" && keyboard.state !== "hidden") this.leaveKeyboard()
+    if (placement === "settled" && keyboard.state === "hidden") this.enterKeyboard()
+
     if (keyboard.state === "assembling" || keyboard.state === "assembled") {
       this.keyboardCloseUp(rig.goal)
       rig.followRate = 2.2
@@ -762,6 +772,18 @@ export class Director {
     if (avatar.current() === "keyboard-show" && avatar.progress("keyboard-show") >= 1) {
       avatar.play("keyboard-hold", { fade: 0.25 })
     }
+  }
+
+  /** セクションの端から隣のセクションが入ってきているか。縦に長いセクションの中を読み進めるのは含めない */
+  private keyboardSectionPlacement(): "settled" | "between" | "leaving" {
+    const section = this.ctx.inputs.slots.get("keyboard")?.closest("section")
+    if (!section) return "settled"
+    const rect = section.getBoundingClientRect()
+    const height = this.ctx.viewport.height
+    const header = parseFloat(getComputedStyle(section).scrollMarginTop) || 0
+    const intrusion = Math.max(rect.top - header, height - rect.bottom, 0) / height
+    if (intrusion > KEYBOARD_LEAVE_INTRUSION) return "leaving"
+    return intrusion < KEYBOARD_SETTLE_INTRUSION ? "settled" : "between"
   }
 
   /** 作業台を見下ろす寄りの構図。縦長の画面でも幅が収まる距離まで引く */

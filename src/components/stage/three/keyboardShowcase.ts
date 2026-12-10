@@ -8,6 +8,8 @@ export const KEYBOARD_MODEL_URL = "/models/keyboard.glb"
 
 // 実機のLEDの色(青色LED)。テーマの色ではなく、写真のキーボードに合わせた物理的な色
 const LED_COLOR = new THREE.Color().setRGB(0.18, 0.42, 1, THREE.SRGBColorSpace)
+// 消えているLEDの窓。GLB の色(青)のままだと、灯る前から青く見える
+const LED_OFF_COLOR = new THREE.Color().setRGB(0.1, 0.11, 0.13, THREE.SRGBColorSpace)
 const LED_GLOW_SIZE = 0.05 // m。キャップの間の隙間からはみ出して見える程度(1u = 19.05mm)
 // 隙間から見える部分はわずかなので、加算の光は1を超える明るさで描く
 const LED_GLOW_GAIN = 2.2
@@ -18,7 +20,7 @@ const LED_RISE_SEC = 0.22
 // 写真の白い透過キャップは下から青く透ける。色の付いたキャップは透けにくい
 const CAP_GLOW = { white: 0.32, red: 0.12, black: 0.08 } as const
 const MATERIALIZE_SEC = 1.3
-const DISSOLVE_SEC = 1.1
+const DISSOLVE_SEC = 0.9
 const HANDOFF_SEC = 0.85
 // 持ち上げたとき、キー面を真正面より少し上へ向ける(カメラは目線より少し上から見下ろす)
 const HOLD_TILT = THREE.MathUtils.degToRad(74)
@@ -51,6 +53,11 @@ interface Led {
   /** 真上のキーキャップ。透過樹脂の内側から光って見えるよう、自己発光で青みを足す */
   cap: THREE.MeshStandardMaterial | null
   capGlow: number
+  /** スイッチ前面のLEDの窓 */
+  lens: THREE.MeshStandardMaterial | null
+  lensIntensity: number
+  lensColor: THREE.Color
+  /** キャップがはまる時刻。LEDはスイッチではなくキャップがはまった瞬間に灯す */
   seat: number
 }
 
@@ -232,11 +239,12 @@ export class KeyboardShowcase {
     // 分解の順番は組み上がった形で決める。上(キーキャップ)から崩れ、現れる時は下から積み上がる。
     // LEDの光は分解に含めず、別に薄くする
     this.seek(this.duration)
+    const lenses = this.separateLedLenses(model)
     this.dissolve = new PolyDissolve(model, {
       axis: new THREE.Vector3(0, -1, 0),
     })
     this.dissolve.setProgress(1)
-    this.createLeds(model)
+    this.createLeds(model, lenses)
     await this.precompile()
     this.seek(0)
     this.model = model
@@ -255,7 +263,8 @@ export class KeyboardShowcase {
     this.group.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) meshes.push(obj as THREE.Mesh)
     })
-    this.group.visible = true
+    // compile はマテリアルを traverse で集める(親の visible を見ない)ので、隠したまま行える。
+    // 見せると、組み上がった姿が作業台に一瞬映る
     for (const p of [1, 0]) {
       dissolve.setProgress(p)
       const seen = new Set<string>()
@@ -268,7 +277,6 @@ export class KeyboardShowcase {
       }
     }
     dissolve.setProgress(1)
-    this.group.visible = false
   }
 
   /** キーキャップの刻印。テクスチャはキャップの色ごと描き、側面は地の色を拾わせる */
@@ -340,7 +348,37 @@ export class KeyboardShowcase {
   }
 
   /** キーの間から漏れる青い光。スイッチが組み上がった位置(クリップの終端)の下に置く */
-  private createLeds(model: THREE.Object3D) {
+  /**
+   * LEDの窓(kb_led)は全スイッチで1つのマテリアルを共有し、最初から光っている。キーごとに
+   * 灯すため複製する。分解は作った時点のマテリアルを覚えるので、それより前に差し替える
+   */
+  private separateLedLenses(model: THREE.Object3D) {
+    const lenses = new Map<string, { material: THREE.MeshStandardMaterial; intensity: number; color: THREE.Color }>()
+    model.traverse((obj) => {
+      if (!/^[LR]_Switch_\d+$/.test(obj.name)) return
+      obj.traverse((child) => {
+        const mesh = child as THREE.Mesh
+        if (!mesh.isMesh) return
+        const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+        const index = materials.findIndex((m) => m.name === "kb_led")
+        if (index < 0) return
+        const base = materials[index] as THREE.MeshStandardMaterial
+        const material = base.clone()
+        material.emissiveIntensity = 0
+        material.color.copy(LED_OFF_COLOR)
+        if (Array.isArray(mesh.material)) mesh.material[index] = material
+        else mesh.material = material
+        lenses.set(obj.name, { material, intensity: base.emissiveIntensity, color: base.color.clone() })
+        this.disposables.push(material)
+      })
+    })
+    return lenses
+  }
+
+  private createLeds(
+    model: THREE.Object3D,
+    lenses: Map<string, { material: THREE.MeshStandardMaterial; intensity: number; color: THREE.Color }>,
+  ) {
     if (!this.mixer || !this.action) return
     this.seek(this.duration)
     model.updateMatrixWorld(true)
@@ -372,13 +410,17 @@ export class KeyboardShowcase {
           const mesh = child as THREE.Mesh
           if (mesh.isMesh && !cap) cap = mesh.material as THREE.MeshStandardMaterial
         })
-        const capKind = (key?.userData as KeyExtras | undefined)?.cap ?? "white"
+        const keyExtras = key?.userData as KeyExtras | undefined
         if (cap) (cap as THREE.MeshStandardMaterial).emissive.copy(LED_COLOR)
+        const lens = lenses.get(obj.name)
         this.leds.push({
           glow,
           cap,
-          capGlow: CAP_GLOW[capKind],
-          seat: Number((obj.userData as KeyExtras).seat ?? this.duration),
+          capGlow: CAP_GLOW[keyExtras?.cap ?? "white"],
+          lens: lens?.material ?? null,
+          lensIntensity: lens?.intensity ?? 0,
+          lensColor: lens?.color ?? LED_COLOR,
+          seat: Number(keyExtras?.seat ?? this.duration),
         })
         this.disposables.push(material)
       })
@@ -484,6 +526,10 @@ export class KeyboardShowcase {
       led.glow.material.opacity = on * fade * breathe
       led.glow.visible = led.glow.material.opacity > 0.001
       if (led.cap) led.cap.emissiveIntensity = led.capGlow * on * breathe
+      if (led.lens) {
+        led.lens.emissiveIntensity = led.lensIntensity * on
+        led.lens.color.lerpColors(LED_OFF_COLOR, led.lensColor, on)
+      }
     }
   }
 
