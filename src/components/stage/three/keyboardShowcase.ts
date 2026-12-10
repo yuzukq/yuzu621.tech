@@ -20,6 +20,8 @@ const LED_RISE_SEC = 0.22
 // 写真の白い透過キャップは下から青く透ける。色の付いたキャップは透けにくい
 const CAP_GLOW = { white: 0.32, red: 0.12, black: 0.08 } as const
 const MATERIALIZE_SEC = 1.3
+// GLB の組み立てアニメーション(8秒)を再生する速さ。GLB を作り直さずに尺を詰める
+const ASSEMBLE_SPEED = 1.1
 const DISSOLVE_SEC = 0.9
 const HANDOFF_SEC = 1.3
 // 横の作業台から両手まで飛ぶ間に持ち上げる高さ
@@ -486,7 +488,7 @@ export class KeyboardShowcase {
 
     switch (this.state) {
       case "assembling":
-        this.seek(this.time + delta)
+        this.seek(this.time + delta * ASSEMBLE_SPEED)
         if (this.time >= this.duration) this.state = "assembled"
         break
       case "handoff":
