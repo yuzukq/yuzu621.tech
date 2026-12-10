@@ -42,3 +42,27 @@ VRMA 1.0 ファイルです。無い/読めない場合は、
 | `present-card.vrma` | Tech Stack でカテゴリが切り替わるたびに頭から再生する、カードを差し出す演技 |
 | `keyboard-show.vrma` | Keyboard セクションで、組み上がった分割キーボードの左右を両手で持ち上げてカメラに見せる(最終フレームで静止、約2.4秒) |
 | `keyboard-hold.vrma` | `keyboard-show` の終端と同じ手の位置を保ったまま、呼吸と微かな頭の揺れだけを入れて持ち続けるループ(約4秒) |
+
+## keyboard.glb(自作キーボードの組み立てアニメーション)
+
+Corne V4 + 自作ケース(Fusion 設計 `CorneV4_Case_Tilt6_Tent18_ThumbBare`)を左右分割で収めた GLB です。
+クリップ `assemble`(約 8 秒)で部品が上から降りてきて組み上がり、ノード名・extras・マテリアル名の
+規約は `KB_L` / `KB_R` 配下の `{L|R}_Base` `_PCB` `_Plate` `_Shell` `_Switch_NN` `_Key_NN` `_grip` など。
+各 `_Key_NN` / `_Switch_NN` の `extras.seat` が着地時刻(秒)です。
+
+再生成の手順:
+
+1. Fusion でボディごとにバイナリ STL を書き出す(メッシュ精度は「中」)。ファイル名は `<コンポーネント>__<ボディ>.stl`。
+   書き出し済みの STL は `assets/keyboard/stl/` にあります。
+2. Blender(5.x)でスクリプトを実行する。`assets/keyboard/keyboard.blend` と `raw.glb` ができる。
+   ```bash
+   KB_OUT_DIR=/tmp/kb Blender -b --factory-startup -P assets/keyboard/build_keyboard.py
+   ```
+3. meshopt で圧縮する。`-vpf` を外すと位置が量子化されて、各メッシュが無名の子ノードに分かれてしまう。
+   ```bash
+   npx --yes gltfpack -i /tmp/kb/raw.glb -o public/models/keyboard.glb -cc -kn -km -ke -vpf
+   ```
+4. 確認用レンダ: `Blender -b assets/keyboard/keyboard.blend -P assets/keyboard/render_preview.py -- <出力先> 0 <時刻...>`
+   (第 2 引数を `1` にすると透過背景の静止画。`public/images/keyboard-still.webp` はこれを `cwebp -q 82` で変換したもの)。
+
+実行時は `MeshoptDecoder` の登録が必要です。
