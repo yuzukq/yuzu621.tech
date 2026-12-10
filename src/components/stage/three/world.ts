@@ -55,6 +55,9 @@ const BACKDROP_RADIUS = 50
 const HORIZON_MIN = 0.04
 // アバターのいない区画のパネルの明るさ(いる区画は 1)
 const NEAR_FLOOR = 0.3
+// 起動した瞬間に地平線の帯へ足す明るさと、その長さ
+const BOOT_FLASH = 0.55
+const BOOT_FLASH_SEC = 1.6
 // 区画の外を歩いている間のアバターの明るさ。区画の中では 1
 const DIM_LIGHT = 0.74
 
@@ -100,12 +103,14 @@ const floorFragment = /* glsl */ `
     float breathe = 0.75 + 0.25 * sin(uTime * 1.3);
 
     float lit = 0.0;
+    // 光の輪はアバターからの距離で薄めない
+    float wave = 0.0;
     float standby = grid * 0.07;
     for (int i = 0; i < ${DISTRICTS}; i++) {
       vec2 c = uStations[i].xz;
       float d = distance(p, c);
       // 光の広がり(7.5m)より遠い画素は、この区画の影響を受けない。モバイルの負荷を抑えるため先に抜ける
-      if (d > 9.5) continue;
+      if (d > 11.0) continue;
       float rings = 0.0;
       if (d > 1.0 && d < 1.7) {
         vec2 v = p - c;
@@ -116,12 +121,13 @@ const floorFragment = /* glsl */ `
         standby += rings * 0.5 * breathe;
         continue;
       }
-      float radius = 7.5 * (1.0 - exp(-age * 1.4));
-      float inside = smoothstep(radius, radius - 1.8, d);
+      float radius = 9.0 * (1.0 - exp(-age * 1.0));
+      float inside = smoothstep(radius, radius - 2.0, d);
       lit += grid * inside * exp(-d * 0.24) * 1.1;
       lit += rings * smoothstep(0.0, 0.6, age);
-      // 起動の瞬間に広がっていく光の輪
-      lit += smoothstep(0.55, 0.0, abs(d - radius)) * exp(-age * 1.1) * 0.9;
+      // 起動の瞬間に広がっていく光の輪。立ち位置を撮る構図では床が画面の下端にしか映らないので、
+      // アバターの奥の床(地平線の手前)まで届く大きさと明るさにする
+      wave += smoothstep(0.8, 0.0, abs(d - radius)) * exp(-age * 0.55) * 0.9;
       lit += exp(-d * 1.6) * smoothstep(0.0, 0.4, age) * 0.28;
     }
 
@@ -144,9 +150,10 @@ const floorFragment = /* glsl */ `
     float focusRing = smoothstep(0.12, 0.0, abs(distance(p, uFocus.xz) - 1.1 - sin(uTime * 0.8) * 0.05)) * 0.3;
     lit += focusRing * exp(-distance(p, uFocus.xz) * 0.5);
 
-    lit = min(lit, 1.4);
-    float a = (lit + standby) * far;
-    vec3 col = (uGlow * lit + uStandby * standby) / max(lit + standby, 1e-4);
+    float on = min(lit, 1.4) * far + min(wave, 1.0);
+    float off = standby * far;
+    float a = on + off;
+    vec3 col = (uGlow * on + uStandby * off) / max(a, 1e-4);
     gl_FragColor = vec4(col, min(a, 1.0) * uOpacity);
     #include <colorspace_fragment>
   }
@@ -166,12 +173,14 @@ const backdropFragment = /* glsl */ `
   uniform vec3 uVoid;
   uniform vec3 uHorizon;
   uniform float uPower;
+  uniform float uFlash;
   varying vec3 vDir;
   void main() {
     float h = vDir.y;
     // 空は黒に近いまま、地平線のすぐ上と床の奥だけを細い帯で光らせる
     float x = h + 0.01;
-    float glow = exp(-max(x, 0.0) * mix(60.0, 26.0, uPower)) * exp(-max(-x, 0.0) * 40.0) * uPower;
+    float power = uPower + uFlash;
+    float glow = exp(-max(x, 0.0) * mix(60.0, 26.0, min(power, 1.0))) * exp(-max(-x, 0.0) * 40.0) * power;
     vec3 col = mix(uVoid, uHorizon, min(glow, 1.0) * 0.6);
     gl_FragColor = vec4(col, 1.0);
     #include <colorspace_fragment>
@@ -282,6 +291,7 @@ export class World {
         uVoid: { value: new THREE.Color() },
         uHorizon: { value: new THREE.Color() },
         uPower: { value: this.power },
+        uFlash: { value: 0 },
       },
     })
     this.backdrop = new THREE.Mesh(backdropGeometry, this.backdropMaterial)
@@ -451,12 +461,8 @@ export class World {
     ;(b.uHorizon.value as THREE.Color).copy(palette.horizon)
     this.panels?.setColor(palette.glow)
 
-    // 実機のキーキャップ(白・赤・黒)に、この世界の光の色を混ぜる
-    const colors = [
-      palette.glow,
-      palette.accent2,
-      palette.isDark ? new THREE.Color("#e8f1f0") : new THREE.Color("#ffffff"),
-    ]
+    // 白いキーキャップを主に、この世界の光の色と差し色を混ぜる
+    const colors = [palette.glow, palette.accent2, palette.ink]
     for (let i = 0; i < KEYCAP_COUNT; i++) {
       this.keycaps.setColorAt(i, colors[i % 7 === 0 ? 1 : i % 3 === 0 ? 0 : 2])
     }
@@ -479,6 +485,13 @@ export class World {
       this.power += (target - this.power) * (1 - Math.exp(-delta * 0.8))
     }
     this.backdropMaterial.uniforms.uPower.value = this.power
+    // 区画が起動した瞬間、地平線の帯を一度強く光らせる(床の光の輪は画面の下端にしか映らないため)
+    let flash = 0
+    for (const boot of this.boot.value) {
+      const age = elapsed - boot
+      if (age >= 0) flash = Math.max(flash, Math.sin(Math.min(age / BOOT_FLASH_SEC, 1) * Math.PI) * BOOT_FLASH)
+    }
+    this.backdropMaterial.uniforms.uFlash.value = this.still ? 0 : flash
 
     for (let i = 0; i < KEYCAP_COUNT; i++) {
       const k = this.keycapData[i]

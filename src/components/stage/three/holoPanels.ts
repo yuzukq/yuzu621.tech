@@ -43,7 +43,8 @@ const vertexShader = /* glsl */ `
     gl_Position = projectionMatrix * viewMatrix * world;
 
     float flicker = age < ${FLICKER_SEC.toFixed(2)} ? step(0.45, hash(floor(uTime * 22.0) + aInfo.y * 97.0)) : 1.0;
-    vPower = age < 0.0 ? 0.0 : flicker * mix(0.55, 1.0, open);
+    // 開いた直後は明るく灯り、すぐに落ち着く
+    vPower = age < 0.0 ? 0.0 : flicker * mix(0.55, 1.0, open) * (1.0 + 1.6 * exp(-max(age - ${OPEN_SEC.toFixed(2)}, 0.0) * 3.0));
     vPower *= exp(-distance(world.xyz, cameraPosition) * 0.06) * uNear[district];
 
     float cell = aInfo.z;

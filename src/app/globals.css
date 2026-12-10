@@ -150,6 +150,12 @@ html {
   }
 }
 
+/* プロフィールはページの地色を3D空間の虚空に揃える(舞台を隠すセクション・ヘッダーの透け・
+   オーバースクロールで、ティールがかった地色との境目が見えないように)。ブログの tech はそのまま */
+:root:has([data-profile-header]) {
+  --bg: var(--world-void);
+}
+
 html,
 body {
   background-color: var(--bg);
