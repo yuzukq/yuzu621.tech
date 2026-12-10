@@ -1,17 +1,12 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
-import dynamic from "next/dynamic"
+import { useEffect, useRef } from "react"
 import type { SkillCategory } from "@/data/skills"
-import VrmFallback from "@/components/vrm/VrmFallback"
+import StageSlot from "@/components/stage/StageSlot"
+import { useStage } from "@/components/stage/StageProvider"
+import ScrollStopMarkers from "./ScrollStopMarkers"
+import { SKILL_CATEGORY_TITLE_CLASS, SKILL_ITEM_CLASS, SKILL_LIST_CLASS } from "./profileStyles"
 import SectionHeading from "./SectionHeading"
-
-// three一式とTech Stack用のVRMAを、このセクションが画面に入る直前まで読み込まない。
-// next/dynamicは描画された時点で読み込みを始めるため、描画自体をisNearViewportで遅らせる
-const VrmTechStackCanvas = dynamic(() => import("@/components/vrm/VrmTechStackCanvas"), {
-  ssr: false,
-  loading: () => <VrmFallback />,
-})
 
 // 1カテゴリあたりに割り当てるスクロール量。小さいほどテンポが速くなる
 const VH_PER_CATEGORY = 50
@@ -23,8 +18,6 @@ const BOUNDARY_HYSTERESIS = 0.06
 const CARD_EXIT_DURATION_MS = 350
 const CARD_ENTER_DURATION_MS = 500
 const CARD_ENTER_DELAY_MS = 0
-// 1画面ぶん手前で読み込みを始め、セクションに着くまでにモデルを用意しておく
-const AVATAR_PRELOAD_ROOT_MARGIN = "100% 0px"
 
 interface TechStackShowcaseProps {
   categories: SkillCategory[]
@@ -34,29 +27,9 @@ export default function TechStackShowcase({ categories }: TechStackShowcaseProps
   const wrapperRef = useRef<HTMLDivElement>(null)
   const cardRefs = useRef<Array<HTMLDivElement | null>>([])
   const displayedIndexRef = useRef(0)
-  // VrmTechStackCanvas はこのrefを毎フレーム読むだけなので、更新してもReactの
-  // 再レンダーは発生しない(60fps更新をReact stateで行うと重くなるため)。値が
-  // 変わるたびpresent-card.vrmaを頭から再生し直すトリガーカウンタとして使う
-  const triggerTokenRef = useRef(0)
-  const [isNearViewport, setIsNearViewport] = useState(false)
-
-  useEffect(() => {
-    const wrapper = wrapperRef.current
-    if (!wrapper) return
-
-    // 一度読み込んだら画面外に出ても戻さない(再表示のたびにパースし直さないため)
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setIsNearViewport(true)
-          observer.disconnect()
-        }
-      },
-      { rootMargin: AVATAR_PRELOAD_ROOT_MARGIN },
-    )
-    observer.observe(wrapper)
-    return () => observer.disconnect()
-  }, [])
+  // 舞台はこのカウンタを毎フレーム読むだけなので、更新してもReactの再レンダーは
+  // 発生しない。値が変わるたびpresent-card.vrmaを頭から再生し直す
+  const triggerToken = useStage()?.inputs.techToken
 
   useEffect(() => {
     const wrapper = wrapperRef.current
@@ -97,7 +70,7 @@ export default function TechStackShowcase({ categories }: TechStackShowcaseProps
 
       if (nextDisplayed === prevDisplayed) return
       displayedIndexRef.current = nextDisplayed
-      triggerTokenRef.current += 1
+      if (triggerToken) triggerToken.current += 1
 
       cardRefs.current.forEach((el, i) => {
         if (!el) return
@@ -129,19 +102,22 @@ export default function TechStackShowcase({ categories }: TechStackShowcaseProps
       window.removeEventListener("resize", onScrollOrResize)
       if (frame !== 0) cancelAnimationFrame(frame)
     }
-  }, [categories.length])
+  }, [categories.length, triggerToken])
 
   return (
     <div
       ref={wrapperRef}
+      data-scroll-stop="section"
+      className="relative"
       style={{ height: `calc(${categories.length * VH_PER_CATEGORY}vh + 100dvh)` }}
     >
+      <ScrollStopMarkers count={categories.length} vhPerStep={VH_PER_CATEGORY} />
       {/* pt-20は他セクションの見出しがsticky headerの下に着地する余白(scroll-mt-20)と
           揃えている: 見出しブロックはshrink-0で常時表示し、アバター/カード列だけが
           残りの高さ(flex-1)内で中央寄せされる */}
       <div className="sticky top-0 flex h-dvh flex-col overflow-hidden pt-20">
         <div className="shrink-0">
-          <SectionHeading eyebrow="Tech Stack" title="技術スタック" />
+          <SectionHeading en="Tech Stack" title="技術スタック" />
           <p className="wrap-phrase mt-6 text-ink-muted">
             これまでに勉強したり開発で触れてきた技術スタック・ツールを、カテゴリ別にまとめています。
           </p>
@@ -151,15 +127,9 @@ export default function TechStackShowcase({ categories }: TechStackShowcaseProps
           {/* 親(TechStack.tsx)が既に max-w-6xl + px-4 md:px-8 を適用済みのため、
               ここでは幅制約を重ねない。列幅はHeroのアバター(max-w-sm=24rem)に揃えた */}
           <div className="grid w-full grid-cols-[24rem_minmax(0,1fr)] items-center gap-12">
-            <div className="aspect-square w-full">
-              {isNearViewport ? (
-                <VrmTechStackCanvas triggerTokenRef={triggerTokenRef} />
-              ) : (
-                <VrmFallback />
-              )}
-            </div>
+            <StageSlot id="tech" className="h-[58dvh] w-full" />
 
-            <div className="relative h-80">
+            <div className="relative min-h-80">
               {categories.map((category, index) => (
                 <div
                   key={category.id}
@@ -167,18 +137,13 @@ export default function TechStackShowcase({ categories }: TechStackShowcaseProps
                     cardRefs.current[index] = el
                   }}
                   style={{ opacity: index === 0 ? 1 : 0 }}
-                  className="absolute inset-0 flex flex-col rounded-2xl border border-border bg-surface p-6 transition-[opacity,transform] ease-out will-change-[opacity,transform]"
+                  className="absolute inset-x-0 top-0 flex flex-col rounded-2xl border border-border bg-surface p-6 transition-[opacity,transform] ease-out will-change-[opacity,transform]"
                 >
-                  <h3 className="font-mono text-xs font-medium uppercase tracking-[0.2em] text-accent">
-                    <span aria-hidden="true">#</span> {category.label}
-                  </h3>
+                  <h3 className={SKILL_CATEGORY_TITLE_CLASS}>{category.label}</h3>
 
-                  <ul className="mt-5 flex flex-wrap gap-2">
+                  <ul className={SKILL_LIST_CLASS}>
                     {category.items.map((item) => (
-                      <li
-                        key={item}
-                        className="rounded-lg border border-border bg-surface-hover px-3 py-1.5 text-sm text-ink"
-                      >
+                      <li key={item} className={SKILL_ITEM_CLASS}>
                         {item}
                       </li>
                     ))}

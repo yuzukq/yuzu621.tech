@@ -1,6 +1,9 @@
+import NextLink from "next/link"
 import { FaDiscord, FaGithub } from "react-icons/fa"
-import HeroAvatarDock from "@/components/vrm/HeroAvatarDock"
+import { aboutMe } from "@/data/aboutme"
+import HeroStage from "./HeroStage"
 import FadeIn from "./FadeIn"
+import { ARROW_CLASS, ARROW_LINK_CLASS } from "./profileStyles"
 
 // Footer.tsx と同じ実在の連絡先URLを使う(プロフィールのリンク切れ防止のため勝手に増やさない)
 const SOCIAL_LINKS = [
@@ -12,40 +15,64 @@ export default function Hero() {
   return (
     <section
       id="hero"
-      className="relative flex min-h-[85dvh] scroll-mt-20 snap-start items-center overflow-hidden"
+      data-scroll-stop="section"
+      className="relative flex min-h-[calc(100dvh-4.5rem)] scroll-mt-20 items-center overflow-hidden"
     >
-      <div className="mx-auto grid w-full max-w-6xl items-center gap-16 px-4 py-16 md:grid-cols-2 md:px-8">
+      <div className="mx-auto grid w-full max-w-6xl items-center gap-6 px-4 py-10 md:grid-cols-[1.15fr_1fr] md:gap-10 md:px-8 md:py-14">
         {/* テキストはフェードさせない: LCP要素になり、フェードがあると Lighthouse の
-            シミュレーションで LCP が three.js/VRM の初期化完了まで遅れる */}
-        <div>
-          <span className="block font-display text-xs font-medium uppercase tracking-[0.25em] text-accent">
-            Profile
-          </span>
-          <h1 className="mt-4 text-balance font-display text-[clamp(2.75rem,7vw,5rem)] font-bold leading-[1.05] tracking-[-0.02em] text-ink">
+            シミュレーションで LCP が three.js/VRM の初期化完了まで遅れる。
+            イントロ中だけJSが付ける属性で隠す(globals.css) */}
+        <div data-hero-copy className="min-w-0">
+          <h1 className="text-balance font-display text-[clamp(3rem,8vw,5.5rem)] font-bold leading-[0.95] tracking-[-0.03em] text-ink">
             Yuzu
           </h1>
-          <p className="mt-5 text-lg text-ink-muted">
-            Computer Science Student / VR Enthusiast
+          <p className="mt-4 text-lg text-ink-muted md:text-xl">Computer Science Student / VR Enthusiast</p>
+
+          <p className="wrap-phrase mt-7 max-w-xl whitespace-pre-line leading-loose text-ink">
+            {aboutMe.description.trim()}
           </p>
 
-          <div className="mt-8 flex items-center gap-4">
-            {SOCIAL_LINKS.map(({ href, label, Icon }) => (
-              <a
-                key={label}
-                href={href}
-                target={href.startsWith("http") ? "_blank" : undefined}
-                rel={href.startsWith("http") ? "noopener noreferrer" : undefined}
-                aria-label={label}
-                className="flex h-11 w-11 items-center justify-center rounded-full border border-border text-ink-muted transition-colors duration-200 hover:border-border-strong hover:text-accent"
-              >
-                <Icon size={18} />
-              </a>
-            ))}
+          <div className="mt-6 flex flex-wrap items-baseline gap-x-4 gap-y-1">
+            <span className="text-sm text-ink-faint">趣味</span>
+            <ul aria-label="趣味" className="flex flex-wrap gap-x-3 gap-y-1 text-ink">
+              {aboutMe.interests.map((interest) => (
+                <li
+                  key={interest}
+                  className="after:ml-3 after:text-accent-2 after:content-['·'] last:after:content-none"
+                >
+                  {interest}
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-1">
+            <NextLink href="/" className={ARROW_LINK_CLASS}>
+              ブログを読む
+              <span aria-hidden="true" className={ARROW_CLASS}>
+                →
+              </span>
+            </NextLink>
+            <ul className="flex items-center gap-5">
+              {SOCIAL_LINKS.map(({ href, label, Icon }) => (
+                <li key={label}>
+                  <a
+                    href={href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex min-h-11 items-center gap-2 text-sm text-ink-muted underline decoration-transparent underline-offset-[6px] transition-[color,text-decoration-color] duration-200 hover:text-ink hover:decoration-border-strong focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent"
+                  >
+                    <Icon size={16} aria-hidden="true" />
+                    {label}
+                  </a>
+                </li>
+              ))}
+            </ul>
           </div>
         </div>
 
         <FadeIn eager delay={120}>
-          <HeroAvatarDock />
+          <HeroStage />
         </FadeIn>
       </div>
     </section>

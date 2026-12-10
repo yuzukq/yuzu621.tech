@@ -24,6 +24,8 @@ export interface VrmShowcaseConditions {
   allow3d: boolean
   /** 画面幅が 1024px 以上 */
   isWide: boolean
+  /** 判定が済んだか(SSR/初回CSRでは false) */
+  evaluated: boolean
 }
 
 // SSR/初回 CSR は全項目 false にする: hydration ミスマッチを避けつつ、判定前に 3D の
@@ -34,6 +36,7 @@ export function useVrmShowcaseConditions(): VrmShowcaseConditions {
     motionOK: false,
     allow3d: false,
     isWide: false,
+    evaluated: false,
   })
 
   useEffect(() => {
@@ -41,7 +44,7 @@ export function useVrmShowcaseConditions(): VrmShowcaseConditions {
     const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)")
     const widthQuery = window.matchMedia("(min-width: 1024px)")
     const evaluate = () =>
-      setConditions({ motionOK: !motionQuery.matches, allow3d, isWide: widthQuery.matches })
+      setConditions({ motionOK: !motionQuery.matches, allow3d, isWide: widthQuery.matches, evaluated: true })
     evaluate()
     motionQuery.addEventListener("change", evaluate)
     widthQuery.addEventListener("change", evaluate)

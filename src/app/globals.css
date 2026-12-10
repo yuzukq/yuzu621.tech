@@ -7,7 +7,9 @@
  * data-world 属性 + この変数群で行う。
  * ============================================================ */
 /* z-index スケール(コンポーネント側は下記のいずれかの値のみを使うこと):
- * 10   浮遊アバター(FloatingAvatar)
+ * 0    3Dの舞台(StageCanvas、fixed。本文の背後)
+ * 1    本文(main・フッター。舞台より手前に出す)
+ * 30   ロード中の幕(Curtain)
  * 40   ヘッダー(BlogHeader/ProfileHeader、sticky)
  * 50   モバイルドロワー(TerminalDrawer)
  * 1000 モーダル(ProductDetailOverlay)
@@ -16,6 +18,18 @@
 :root {
   --brand-qiita: #55c500;
   --brand-zenn: #3ea8ff;
+}
+
+/* ロード中の幕(紙芝居の画用紙)。現実の紙の小道具なので、世界で色を変えない */
+:root {
+  --curtain-paper: #f2ebdb;
+  --curtain-paper-edge: #d8ccb2;
+  --curtain-paper-shade: #b9ab8e;
+  --curtain-pencil: #4a463f;
+  --curtain-marker: #ef5a52;
+  --curtain-marker-outline: #fffaf0;
+  --curtain-wash-teal: rgb(124 192 186 / 0.62);
+  --curtain-wash-blue: rgb(132 172 212 / 0.55);
 }
 
 [data-world="tech"] {
@@ -36,6 +50,13 @@
   --note-info: var(--accent);
   --note-warn: #f5a524;
   --note-alert: #f0554a;
+
+  /* プロフィールの3D空間(PCの中の世界)専用。プロフィールはダーク固定なので tech にだけ置く。
+     サイトのアクセント(ティール)ではなく青〜シアンの光で組む */
+  --world-void: #020409;
+  --world-horizon: #1f7fe0;
+  --world-glow: #5cc8ff;
+  --world-standby: #1b3350;
 
   color-scheme: dark;
 }
@@ -85,7 +106,6 @@
   /* fill-mode は both 必須: forwards だと animationDelay の待機中に素の状態
      (opacity:1)が見え、「一瞬見える→消える→フェードイン」の二重発火に見える */
   --animate-fade-in: fade-in 0.8s ease-out both;
-  --animate-vrm-float: vrm-float 6s ease-in-out infinite;
   /* モバイルドロワー用。開く時だけアニメーションし閉じるのは即座にunmountする
    * (Playwrightの可視性チェックが「閉じた直後」を見るため、閉じるアニメーション
    * を残すとチェックとレースする) */
@@ -111,16 +131,6 @@
   }
 }
 
-@keyframes vrm-float {
-  0%,
-  100% {
-    transform: translateY(0);
-  }
-  50% {
-    transform: translateY(-12px);
-  }
-}
-
 /* ============================================================
  * ベース
  * ============================================================ */
@@ -140,13 +150,10 @@ html {
   }
 }
 
-/* プロフィールページのセクションスナップ(DESIGN.md §7.6)。ブログとhtmlを
- * 共有するため html 全体には付けず、ScrollSnapSync が付与する
- * data-scroll-snap="profile" でスコープする。mandatory ではなく proximity:
- * About/Products のようにビューポートより長いセクションで内部の自由な
- * スクロールを妨げない */
-html[data-scroll-snap="profile"] {
-  scroll-snap-type: y proximity;
+/* プロフィールはページの地色を3D空間の虚空に揃える(舞台を隠すセクション・ヘッダーの透け・
+   オーバースクロールで、ティールがかった地色との境目が見えないように)。ブログの tech はそのまま */
+:root:has([data-profile-header]) {
+  --bg: var(--world-void);
 }
 
 html,
@@ -178,9 +185,111 @@ body {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
-    /* スナップの吸着(慣性の効いた自動スクロール)自体もモーションのため無効化する */
-    scroll-snap-type: none !important;
   }
+}
+
+/* ============================================================
+ * プロフィールの3D舞台 — DESIGN.md §7
+ * ============================================================ */
+/* イントロ中はHeroの文字を隠す。JSが付ける属性でだけ隠すので、SSR・no-JSでは常に見える */
+[data-hero-copy] {
+  transition: opacity 0.9s ease, transform 0.9s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+html[data-stage-intro] [data-hero-copy] {
+  opacity: 0;
+  transform: translateY(16px);
+}
+
+/* 幕はSSRの時点から閉じている。JSが引き継がなかった(ハイドレーション失敗・チャンクの
+   取得失敗)場合でもページを覆い続けないよう、CSSだけで25秒後に上げる。JSが動けば
+   data-held を付けて止める(アニメーションはインラインの transform より優先されるため) */
+@keyframes curtain-give-up {
+  to {
+    transform: translateY(-110%);
+  }
+}
+.curtain {
+  animation: curtain-give-up 0.9s cubic-bezier(0.6, 0, 0.3, 1) 25s forwards;
+}
+.curtain[data-held] {
+  animation: none;
+}
+/* 全体の reduced-motion 規則は animation-delay を0にするため、そのままだと即座に上がる */
+@media (prefers-reduced-motion: reduce) {
+  .curtain:not([data-held]) {
+    animation-delay: 25s !important;
+  }
+}
+
+/* 紙芝居の画用紙。紙目は小さなノイズのタイル、縁の水彩は重ねた楕円のぼかしで描く
+   (全画面にSVGフィルタを掛けると、最初の描画でモバイルが重くなるため) */
+.curtain-paper {
+  background-color: var(--curtain-paper);
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.3 0 0 0 0 0.26 0 0 0 0 0.2 0 0 0 0.16 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"),
+    radial-gradient(ellipse 22% 34% at 0% 18%, var(--curtain-wash-blue), transparent 72%),
+    radial-gradient(ellipse 14% 22% at 3% 36%, var(--curtain-wash-teal), transparent 70%),
+    radial-gradient(ellipse 26% 30% at 0% 92%, var(--curtain-wash-teal), transparent 70%),
+    radial-gradient(ellipse 34% 20% at 18% 100%, var(--curtain-wash-blue), transparent 72%),
+    radial-gradient(ellipse 30% 36% at 100% 84%, var(--curtain-wash-teal), transparent 70%),
+    radial-gradient(ellipse 20% 16% at 82% 100%, var(--curtain-wash-blue), transparent 70%),
+    radial-gradient(ellipse 18% 12% at 30% 0%, var(--curtain-wash-blue), transparent 70%);
+  /* 持ち上げた時、画用紙の影がページに落ちる */
+  box-shadow: 0 22px 36px rgb(0 0 0 / 0.28);
+}
+
+/* 幕が下りている間、ヘッダーは画用紙の上に文字だけを置く。紙は世界で色を変えないので、
+   文字色も紙に合わせる。JSが動かない時は幕を出さないため、scripting で限る */
+@media (scripting: enabled) {
+  html:has(.curtain:not([data-state="lifting"])) [data-profile-header] {
+    --ink: var(--curtain-pencil);
+    --ink-muted: color-mix(in srgb, var(--curtain-pencil) 78%, transparent);
+    background-color: transparent;
+    border-color: transparent;
+    backdrop-filter: none;
+  }
+}
+
+/* アバターが手で支える下辺。厚紙の小口に見せる(手の位置と一致させるため、要素の外には何も垂らさない) */
+.curtain-edge {
+  height: 10px;
+  background: linear-gradient(to bottom, var(--curtain-paper-edge), var(--curtain-paper-shade));
+  box-shadow: inset 0 1px 0 var(--curtain-marker-outline);
+}
+
+/* 油性マーカーの手書き文字。白いフチは文字の外側にだけ付ける */
+.curtain-lettering {
+  font-family: var(--font-body);
+  font-weight: 900;
+  font-size: clamp(2.1rem, 10.5vw, 6.25rem);
+  line-height: 1;
+  color: var(--curtain-marker);
+  -webkit-text-stroke: 0.14em var(--curtain-marker-outline);
+  paint-order: stroke fill;
+  filter: drop-shadow(0 2px 0 color-mix(in srgb, var(--curtain-pencil) 14%, transparent));
+}
+
+.curtain-note {
+  color: var(--curtain-pencil);
+}
+
+/* 手描きの枠。上辺はヘッダー(幕より手前)の下から、下辺は小口(.curtain-edge)の分だけ上げる */
+.curtain-frame {
+  --frame-gap: clamp(14px, 4vmin, 40px);
+  inset: calc(4.5rem + var(--frame-gap)) var(--frame-gap) calc(var(--frame-gap) + 10px);
+}
+
+.curtain-ink {
+  fill: none;
+  stroke: var(--curtain-pencil);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.curtain-pencil-line {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  transition: stroke-dashoffset 0.35s ease-out;
 }
 
 /* ============================================================

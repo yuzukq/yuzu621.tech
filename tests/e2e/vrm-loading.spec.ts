@@ -57,10 +57,9 @@ test.describe('VRM の読み込み', () => {
     await page.goto('/profile');
     await waitForIdleAfterLoad(page);
 
-    await expect(page.locator('#about').getByRole('img', { name: 'Profile Icon' })).toBeVisible();
-    await expect(page.locator('#hero canvas')).toHaveCount(0);
-    // FloatingAvatar のラッパー(showcase 時だけ描画される)
-    await expect(page.locator('div.fixed.origin-top-left[aria-hidden="true"]')).toHaveCount(0);
+    await expect(page.locator('#hero').getByRole('img', { name: 'Profile Icon' })).toBeVisible();
+    await expect(page.locator('canvas[data-stage]')).toHaveCount(0);
+    await expect(page.locator('.curtain')).toHaveCount(0);
     // Tech Stack はショーケースの高さ指定 div ではなく、静的グリッドになる
     await expect(page.locator('#tech-stack').getByText('FrontEnd')).toBeVisible();
     await expect(page.locator('#tech-stack div[style*="height"]')).toHaveCount(0);
@@ -124,7 +123,7 @@ test.describe('VRM の読み込み', () => {
     const vrmRequests = recordVrmRequests(page);
     const avatarFetchStartTimes = await recordAvatarFetches(page);
     await page.goto('/profile');
-    test.skip(!(await hasWebGL(page)), 'WebGL が使えない環境では createVrmScene が取得前に失敗する');
+    test.skip(!(await hasWebGL(page)), 'WebGL が使えない環境では舞台が取得前に失敗する');
     await waitForIdleAfterLoad(page);
 
     await expect

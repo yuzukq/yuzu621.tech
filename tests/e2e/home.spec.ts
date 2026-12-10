@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 
 test('ポートフォリオページが主要セクションを表示できる', async ({ page }) => {
   await page.goto('/profile');
@@ -7,11 +7,8 @@ test('ポートフォリオページが主要セクションを表示できる',
 
   await expect(page.getByRole('heading', { level: 1, name: 'Yuzu' })).toBeVisible();
 
-  // lg以上・motion-okでは#aboutの見出しはHero→About間のアバター移動が完了する
-  // 直前にフェードインする(AboutIntro.tsx)ため、セクション上端が画面上端に
-  // 揃うまでスクロールしてから確認する
-  await page.evaluate(() => document.getElementById('about')?.scrollIntoView({ block: 'start' }));
-  await expect(page.locator('#about').getByText('自己紹介')).toBeVisible();
+  await expect(page.locator('#hero').getByText('情報工学を専攻していて', { exact: false })).toBeVisible();
+  await expect(page.locator('#hero').getByRole('list', { name: '趣味' })).toContainText('サイクリング');
   await expect(page.locator('#products').getByText('制作物')).toBeVisible();
   await expect(page.locator('#tech-stack').getByText('技術スタック', { exact: true })).toBeVisible();
 });
@@ -73,59 +70,73 @@ test.describe('Tech Stack: スクロール連動ショーケース / フォー�
   });
 });
 
-test.describe('セクションスクロールスナップ(/profile限定)', () => {
-  test('/profileではhtmlにproximityのscroll-snap-typeが効き、各セクションがsnap-startになる', async ({ page }) => {
-    await page.emulateMedia({ reducedMotion: 'no-preference' });
+test.describe('区切りのよい位置で止まるスクロール(/profile)', () => {
+  // ホイールを小刻みに回し、止まるたびの位置と、その時画面の途中に見えているセクションの境目を集める。
+  // 3Dの読込は待たない(幕はホイールで上がる)
+  async function wheelInSmallSteps(page: Page, steps: number, deltaY: number) {
+    await page.mouse.move(700, 450);
+    const rests: { y: number; boundaries: number[] }[] = [];
+    for (let i = 0; i < steps; i++) {
+      for (let k = 0; k < 3; k++) {
+        await page.mouse.wheel(0, deltaY);
+        await page.waitForTimeout(30);
+      }
+      await page.waitForTimeout(900);
+      // 送り先が遠い(ピン区間の先頭まで1画面以上)と、900ms ではまだ動いていることがある
+      await page.waitForFunction(
+        () =>
+          new Promise<boolean>((resolve) => {
+            const before = window.scrollY;
+            setTimeout(() => resolve(window.scrollY === before), 200);
+          }),
+        null,
+        { timeout: 5_000 },
+      );
+      rests.push(
+        await page.evaluate(() => {
+          const header = document.querySelector('header')?.getBoundingClientRect().bottom ?? 0;
+          const boundaries = [...document.querySelectorAll('main > section')]
+            .map((section) => Math.round(section.getBoundingClientRect().top))
+            .filter((top) => top > header + 2 && top < window.innerHeight - 2);
+          return { y: Math.round(window.scrollY), boundaries };
+        }),
+      );
+    }
+    return rests;
+  }
+
+  test('各セクションの先頭が止まり位置になっている', async ({ page }) => {
     await page.goto('/profile');
 
-    // data-scroll-snap はマウント後の useEffect で付与されるため、まず属性の反映を待つ
-    await expect(page.locator('html')).toHaveAttribute('data-scroll-snap', 'profile');
-
-    const snapType = await page.evaluate(
-      () => getComputedStyle(document.documentElement).scrollSnapType
-    );
-    // proximityはscroll-snap-typeの strictness 省略時のデフォルト値のため、
-    // Chromiumの計算値シリアライズでは "y proximity" ではなく "y" にまとめられる
-    // (mandatoryを指定した場合は "y mandatory" のように明示される)
-    expect(snapType).toBe('y');
-
-    for (const id of ['#hero', '#about', '#products', '#tech-stack']) {
-      const align = await page.locator(id).evaluate((el) => getComputedStyle(el).scrollSnapAlign);
-      expect(align).toContain('start');
+    for (const id of ['#hero', '#keyboard', '#products', '#tech-stack', '#outro']) {
+      await expect(page.locator(id)).toHaveAttribute('data-scroll-stop', 'section');
     }
   });
 
-  test('/(ブログトップ)にはscroll-snapのスコープが漏れない', async ({ page }) => {
-    await page.goto('/');
+  test('小刻みなホイールでも引き戻されずに進み、セクションの境目が画面の途中にある位置では止まらない', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto('/profile');
+    await page.waitForLoadState('load');
 
-    await expect(page.locator('html')).not.toHaveAttribute('data-scroll-snap');
+    const down = await wheelInSmallSteps(page, 6, 40);
+    for (let i = 1; i < down.length; i++) expect(down[i].y).toBeGreaterThanOrEqual(down[i - 1].y);
+    for (const rest of down) expect(rest.boundaries).toEqual([]);
+    // 1刻み目で Hero の途中ではなく、次のセクションまで送られている
+    expect(down[0].y).toBeGreaterThan(3 * 40);
 
-    const snapType = await page.evaluate(
-      () => getComputedStyle(document.documentElement).scrollSnapType
-    );
-    expect(snapType).toBe('none');
+    const up = await wheelInSmallSteps(page, 4, -40);
+    for (const rest of up) expect(rest.boundaries).toEqual([]);
   });
 
-  test('prefers-reduced-motionでは/profileでもscroll-snapが無効化される', async ({ page }) => {
+  test('prefers-reduced-motionでは送らず、回した分だけ進む', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.goto('/profile');
+    await page.waitForLoadState('load');
 
-    await expect(page.locator('html')).toHaveAttribute('data-scroll-snap', 'profile');
+    const rests = await wheelInSmallSteps(page, 3, 40);
 
-    const snapType = await page.evaluate(
-      () => getComputedStyle(document.documentElement).scrollSnapType
-    );
-    expect(snapType).toBe('none');
-  });
-
-  test('プロフィールからBlogリンクでSPA遷移した後、data-scroll-snapが残らない', async ({ page }) => {
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto('/profile');
-
-    await expect(page.locator('html')).toHaveAttribute('data-scroll-snap', 'profile');
-
-    await page.getByRole('link', { name: 'Blog' }).click();
-    await expect(page).toHaveURL('/');
-    await expect(page.locator('html')).not.toHaveAttribute('data-scroll-snap');
+    expect(rests.map((rest) => rest.y)).toEqual([120, 240, 360]);
   });
 });

@@ -61,9 +61,10 @@ yuzu621.tech/
 │   │       └── page.tsx           # プロフィール "/profile" (Person JSON-LD)
 │   ├── components/
 │   │   ├── blog/                  # BlogIndex(一覧本体), BlogCard, BlogHeader(list/articleバリアント), CategoryTabs, Tag, TableOfContents(j/k操作), MobileToc, WorldSync
-│   │   ├── profile/                # Hero, About, Products(Grid/Card/Overlay), TechStack(Body/Showcase), Header, MobileNav, FadeIn 等
+│   │   ├── profile/                # Hero(自己紹介を含む), Products(Grid/Card/Overlay), TechStack(Body/Showcase), Header, MobileNav, FadeIn 等
 │   │   ├── layouts/                # Footer
-│   │   ├── vrm/                    # createVrmScene(three.js本体), VrmCanvas, VrmFallback, VrmHeroSlot(CSR分離), VrmTechStackCanvas, Hero↔Aboutアバター移動(AvatarTravelContext/FloatingAvatar/HeroAvatarDock/AboutAvatarDock), 読み込み制御(vrmAssets/fetchVrmAsset/runWhenIdleAfterLoad/useVrmShowcaseConditions)
+│   │   ├── stage/                  # プロフィールの3Dの舞台(StageProvider/StageCanvas/Curtain/StageSlot, three/ 以下に演出・カメラ・アバター)
+│   │   ├── vrm/                    # 読み込み制御(vrmAssets/fetchVrmAsset/runWhenIdleAfterLoad/useVrmShowcaseConditions)
 │   │   ├── ThemeToggle.tsx         # tech/dailyテーマの手動切替ボタン(localStorageに保存)
 │   │   └── ThemeSync.tsx           # プロフィールページのテーマ初期化・SPA遷移時の同期
 │   ├── data/                      # aboutme.ts / skills.ts / external-articles.ts(データドリブン、文言はここを編集。制作物データは`_products/`へ移行済み)
@@ -179,18 +180,10 @@ three.js + `@pixiv/three-vrm` 一式は `next/dynamic`(`ssr: false`)でCSR分離
 フォールバックし、`prefers-reduced-motion` 環境や画面外スクロール時はループが止まります。
 
 3D の初期化は、ファーストビューの描画と帯域・CPU を奪い合わないよう `load` イベントとブラウザの
-アイドルを待ってから始めます(待っている間はプレースホルダを表示)。`avatar.vrm` は Hero/About と
-Tech Stack で共有するため、取得は1回にまとめています。データセーバーが有効な場合や回線が
+アイドルを待ってから始めます。準備ができるまではページを幕で覆い、準備ができたらアバターが幕を
+持ち上げます。`avatar.vrm` はページ全体の舞台で1体だけ使い、取得は1回にまとめています。データセーバーが有効な場合や回線が
 3G 以下(`navigator.connection` がある Chromium 系のみ判定)の場合は 3D を読み込まず、静的な表示に
 なります。詳細は [`DESIGN.md`](./DESIGN.md) §7 を参照してください。
-
-### Hero↔Aboutアバター移動
-
-`prefers-reduced-motion` でなく低速回線でもない場合(モバイル含む)、HeroのVRMアバターと同一インスタンスが
-スクロールに合わせてAboutセクションへ画面上を移動し(FLIP的な`transform`補間)、到達すると
-`public/models/v-sign.vrma`(ピースサインの静止ポーズ)へワンショットで切り替わります。それ以外の
-環境ではHero・Aboutそれぞれが従来通り静的なアバター/写真アイコンを描画します。詳細な設計は
-[`DESIGN.md`](./DESIGN.md) §7.7 を参照してください。
 
 ### Tech Stackのアバターショーケース
 
@@ -217,7 +210,7 @@ SEO/no-js環境への影響はありません)。アバターはセクション�
 `src/data/` 内のデータファイルを編集するだけで、フロントエンドに自動反映されます。
 
 - `src/data/skills.ts` — カテゴリ別の技術スタック・保有資格
-- `src/data/aboutme.ts` — 自己紹介文
+- `src/data/aboutme.ts` — 自己紹介文と趣味(Hero に表示)
 - `src/data/external-articles.ts` — 外部プラットフォームに書いた記事(Zenn・会社Techブログ等)の手動リスト
 
 プロダクトカード(制作物)は `_products/*.md`(1ファイル1プロダクト、フロントマターに

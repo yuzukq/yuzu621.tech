@@ -1,8 +1,10 @@
-// 自己紹介のデータを記述するファイル．フロント側は触らずともここを編集すればAboutセクションが更新されます
+// 自己紹介のデータを記述するファイル．フロント側は触らずともここを編集すればHeroの自己紹介が更新されます
 
 export interface AboutMe {
   icon: string;
   description: string;
+  /** Heroの自己紹介の下に並べる趣味 */
+  interests: string[];
 }
 
 export const aboutMe: AboutMe = {
@@ -12,4 +14,5 @@ export const aboutMe: AboutMe = {
   身の回りのちょっとした不便を解決したり，面白さを届けられるようなワクワクする開発・技術が大好きです！
   広く浅く，興味を持ったものはとことん深く．いろいろやってます！
 `,
+  interests: ["自作キーボード", "ボーカロイド", "XR", "電子工作", "サイクリング"],
 };
