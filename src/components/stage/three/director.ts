@@ -47,18 +47,23 @@ const INTRO_START = new THREE.Vector3(0, 0, 0)
 // 手前に置くと立ち姿にパネルが重なって見える
 const SHELF_OFFSET = new THREE.Vector3(0, 0, -2.6)
 const CAMERA_PITCH = 0.07
-// 組み立てる作業台。アバターの前、腰の高さに浮かべる(カメラとアバターの間)
-const KEYBOARD_BENCH_FORWARD = 0.55 // m
+// 組み立てる作業台。寄りの画角にアバターが入らないよう、画面で見て右へ離して腰の高さに浮かべる。
+// 組み上がると両手まで飛んでくる
+const KEYBOARD_BENCH_SIDE = 0.95 // m
+const KEYBOARD_BENCH_FORWARD = 0.25 // m
 const KEYBOARD_BENCH_ABOVE_HIPS = 0.04 // m
+// 組み立て中に画面の幅のどれだけをキーボードに使うか(横のテキストは隠しておく)
+const KEYBOARD_SCREEN_WIDTH = 0.62
+const KEYBOARD_SCREEN_WIDTH_PORTRAIT = 0.88
 // 組み立て中は手元を見下ろす寄りの構図にする(製品プロモーションのマクロ撮影)
 const KEYBOARD_CLOSE_PITCH = 0.85 // rad
-// キーボードの幅(0.31m)に左右の余白を足した、寄りで画面に収める幅
+// キーボードの幅(0.31m)に左右の余白を足した、寄りで KEYBOARD_SCREEN_WIDTH に収める幅
 const KEYBOARD_FRAME_WIDTH = 0.38 // m
 const KEYBOARD_ORBIT = 0.16 // rad。組み立て中にゆっくり回り込む振れ幅
 // 組み上がってから持ち上げ始めるまでの間(完成の一瞬を見せる)
 const KEYBOARD_ADMIRE_SEC = 0.6
-// keyboard-show の中で、両手が作業台の高さに届く時点
-const KEYBOARD_GRAB_AT = 0.28
+// keyboard-show の中で、作業台から両手へ飛ばし始める時点(手を差し出し始めたところ)
+const KEYBOARD_GRAB_AT = 0.12
 
 export const STAGE_PATH = [INTRO_START, ...Object.values(STATIONS).map((s) => s.position)]
 /** 各立ち位置を撮るカメラのおおよその位置。背景の小物がレンズ直前に来ないよう避けるのに使う */
@@ -112,6 +117,15 @@ function whenIdleAfter(ms: number): Promise<void> {
   })
 }
 
+/** from から to へ k(0〜1)だけ寄せた構図を out に入れる。out は to と同じでもよい */
+function blendPose(out: CameraPose, from: CameraPose, to: CameraPose, k: number) {
+  out.target.lerpVectors(from.target, to.target, k)
+  out.yaw = from.yaw + shortestAngle(to.yaw - from.yaw) * k
+  out.pitch = THREE.MathUtils.lerp(from.pitch, to.pitch, k)
+  out.distance = THREE.MathUtils.lerp(from.distance, to.distance, k)
+  out.anchor.lerpVectors(from.anchor, to.anchor, k)
+}
+
 /** ease-in-out。演出の山を自然に見せるため、タイムラインの補間はすべてこれを通す */
 function smooth(t: number) {
   const x = Math.min(Math.max(t, 0), 1)
@@ -151,9 +165,15 @@ export class Director {
   private keyboardRequested = false
   private disposed = false
   /** このページで一度組み上げたか。戻ってきた時は組み立てを繰り返さず、持った姿で出す */
-  private keyboardBuilt = false
   private keyboardT = 0
   private keyboardShown = false
+  private readonly closePose: CameraPose = {
+    target: new THREE.Vector3(),
+    yaw: 0,
+    pitch: 0,
+    distance: 1,
+    anchor: new THREE.Vector2(),
+  }
   private readonly hands: HeldHands = {
     left: new THREE.Vector3(),
     right: new THREE.Vector3(),
@@ -703,8 +723,12 @@ export class Director {
 
   private placeKeyboard() {
     const station = STATIONS.keyboard
-    const forward = this.tmp.set(Math.sin(station.cameraYaw), 0, Math.cos(station.cameraYaw))
-    const bench = station.position.clone().addScaledVector(forward, KEYBOARD_BENCH_FORWARD)
+    const forward = new THREE.Vector3(Math.sin(station.cameraYaw), 0, Math.cos(station.cameraYaw))
+    const right = new THREE.Vector3(Math.cos(station.cameraYaw), 0, -Math.sin(station.cameraYaw))
+    const bench = station.position
+      .clone()
+      .addScaledVector(forward, KEYBOARD_BENCH_FORWARD)
+      .addScaledVector(right, KEYBOARD_BENCH_SIDE)
     bench.y = this.ctx.avatar.metrics.hips + KEYBOARD_BENCH_ABOVE_HIPS
     this.keyboard?.place(bench, station.cameraYaw)
   }
@@ -714,12 +738,9 @@ export class Director {
     if (!keyboard?.loaded) return
     this.keyboardT = 0
     this.keyboardShown = false
-    const held = this.keyboardBuilt && this.ctx.avatar.has("keyboard-hold")
-    keyboard.enter(held)
-    if (held) {
-      this.keyboardShown = true
-      this.ctx.avatar.play("keyboard-hold", { fade: 0.4 })
-    }
+    keyboard.enter()
+    const current = this.ctx.avatar.current()
+    if (current === "keyboard-show" || current === "keyboard-hold") this.ctx.avatar.play("hero-idle", { fade: 0.5 })
   }
 
   private leaveKeyboard() {
@@ -740,7 +761,6 @@ export class Director {
     const keyboard = this.keyboard
     const { avatar, rig } = this.ctx
     if (!keyboard?.loaded) return
-    if (keyboard.completed) this.keyboardBuilt = true
 
     // 次のセクションへ移る判定(画面中央)を待つと、カメラが歩きに付いて行った後に消えて見えない。
     // セクションが動き出した時点で消し始め、戻ってきたら手に持った姿で出し直す
@@ -750,6 +770,12 @@ export class Director {
 
     if (keyboard.state === "assembling" || keyboard.state === "assembled") {
       this.keyboardCloseUp(rig.goal)
+      rig.followRate = 2.2
+    } else if (keyboard.state === "handoff") {
+      // 寄りのまま一気に引くと、作業台からアバターへ向かう途中でカメラが顔をかすめる。
+      // 飛んでいくキーボードを寄りで追い、手に収まるにつれて両手で見せる構図へ引く
+      this.keyboardCloseUp(this.closePose)
+      blendPose(rig.goal, this.closePose, rig.goal, keyboard.handoffProgress)
       rig.followRate = 2.2
     } else {
       // 持ち上げたら、両手で見せている姿まで引く
@@ -791,19 +817,13 @@ export class Director {
     const keyboard = this.keyboard!
     const station = STATIONS.keyboard
     keyboard.center(pose.target)
-    const slot = this.ctx.inputs.slots.get("keyboard")
-    const rect = slot?.getBoundingClientRect()
     const { width, height } = this.ctx.viewport
-    const widthRatio = rect && rect.width > 0 ? rect.width / width : 0.9
+    const widthRatio = width < height ? KEYBOARD_SCREEN_WIDTH_PORTRAIT : KEYBOARD_SCREEN_WIDTH
     const halfTan = Math.tan(THREE.MathUtils.degToRad(STAGE_FOV / 2)) * (width / height)
-    pose.distance = KEYBOARD_FRAME_WIDTH / 2 / (halfTan * Math.max(widthRatio, 0.3))
+    pose.distance = KEYBOARD_FRAME_WIDTH / 2 / (halfTan * widthRatio)
     pose.pitch = KEYBOARD_CLOSE_PITCH
     pose.yaw = station.cameraYaw + Math.sin(keyboard.progress * Math.PI - Math.PI / 2) * KEYBOARD_ORBIT
-    if (rect && rect.width > 0) {
-      pose.anchor.set((rect.left + rect.width / 2) / width, (rect.top + rect.height / 2) / height)
-    } else {
-      pose.anchor.set(0.5, 0.55)
-    }
+    pose.anchor.set(0.5, 0.5)
   }
 
   // ---------------------------------------------------------------- helpers

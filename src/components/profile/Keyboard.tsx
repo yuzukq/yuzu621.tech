@@ -9,14 +9,13 @@ export default function Keyboard() {
     <section
       id="keyboard"
       data-scroll-stop="section"
-      className="relative flex min-h-dvh scroll-mt-[4.5rem] items-center border-t border-border"
+      className="group/keyboard relative flex min-h-dvh scroll-mt-[4.5rem] items-center border-t border-border"
     >
       <div className="mx-auto grid w-full max-w-6xl items-center gap-8 px-4 py-20 md:grid-cols-[1fr_1.15fr] md:gap-12 md:px-8">
-        {/* 組み立ては画面の主役なので左に大きく置き、文字は右で読ませる(Hero と左右を入れ替える)。
-            モバイルでも文字より上に置く: 手元を見下ろす構図では、画面で作業台より上にアバターの体が
-            映るため、作業台が文字の下だと体が文字に重なる */}
+        {/* アバターは左に大きく置き、文字は右で読ませる(Hero と左右を入れ替える) */}
         <KeyboardStage />
-        <div className="min-w-0">
+        {/* 組み立て中はキーボードを画面の中央に大きく映すので、組み上がって両手に収まるまで文字を隠す */}
+        <div className="min-w-0 transition-opacity duration-500 group-has-[[data-keyboard=assembled]]/keyboard:opacity-0 group-has-[[data-keyboard=assembling]]/keyboard:opacity-0 group-has-[[data-keyboard=handoff]]/keyboard:opacity-0">
           <SectionHeading en="Keyboard" title="自作キーボード" />
           <p className="wrap-phrase mt-6 leading-loose text-ink">{keyboard.description}</p>
           <dl className="mt-8 grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 text-sm">

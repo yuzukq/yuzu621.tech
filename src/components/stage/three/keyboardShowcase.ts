@@ -21,7 +21,9 @@ const LED_RISE_SEC = 0.22
 const CAP_GLOW = { white: 0.32, red: 0.12, black: 0.08 } as const
 const MATERIALIZE_SEC = 1.3
 const DISSOLVE_SEC = 0.9
-const HANDOFF_SEC = 0.85
+const HANDOFF_SEC = 1.3
+// 横の作業台から両手まで飛ぶ間に持ち上げる高さ
+const HANDOFF_ARC = 0.12 // m
 // 持ち上げたとき、キー面を真正面より少し上へ向ける(カメラは目線より少し上から見下ろす)
 const HOLD_TILT = THREE.MathUtils.degToRad(74)
 // 左右を「ハの字」に少し開き、両手で差し出している形にする
@@ -138,7 +140,6 @@ export class KeyboardShowcase {
   private dissolveT = 0
   private handoffT = 0
   /** 両手で持つ状態で入ってきた(2回目以降の訪問) */
-  private enterHeld = false
   private readonly tmpPos = new THREE.Vector3()
   private readonly tmpQuat = new THREE.Quaternion()
   private readonly tmpQuat2 = new THREE.Quaternion()
@@ -161,6 +162,12 @@ export class KeyboardShowcase {
   }
 
   /** 組み立ての進み具合(0〜1) */
+  /** 作業台から両手へ渡る進み具合(0〜1、イージング済み) */
+  get handoffProgress() {
+    if (this.state === "held") return 1
+    return this.state === "handoff" ? smooth(this.handoffT) : 0
+  }
+
   get progress() {
     return this.duration > 0 ? Math.min(this.time / this.duration, 1) : 0
   }
@@ -440,22 +447,15 @@ export class KeyboardShowcase {
     this.group.quaternion.setFromAxisAngle(this.yAxis, yaw)
   }
 
-  /** 立ち位置に着いた。初回は組み立てから、2回目以降は両手に持った姿で現れる */
-  enter(held: boolean) {
+  /** 立ち位置に着いた。何度目でも組み立てから見せる */
+  enter() {
     if (!this.model) return
     this.group.visible = true
-    this.enterHeld = held
     this.dissolveT = 0
     this.materialize = 1
     this.resetHalves()
-    if (held) {
-      this.seek(this.duration)
-      this.state = "held"
-      this.handoffT = 1
-    } else {
-      this.seek(0)
-      this.state = "assembling"
-    }
+    this.seek(0)
+    this.state = "assembling"
   }
 
   /** 両手へ受け渡しを始める */
@@ -522,7 +522,7 @@ export class KeyboardShowcase {
     // 写真のLEDのように、灯った後もごくわずかに明滅させて「通電している」感じを出す
     const breathe = 0.88 + Math.sin(elapsed * 1.7) * 0.06
     for (const led of this.leds) {
-      const on = this.enterHeld || this.state !== "assembling" ? 1 : smooth((this.time - led.seat) / LED_RISE_SEC)
+      const on = this.state !== "assembling" ? 1 : smooth((this.time - led.seat) / LED_RISE_SEC)
       led.glow.material.opacity = on * fade * breathe
       led.glow.visible = led.glow.material.opacity > 0.001
       if (led.cap) led.cap.emissiveIntensity = led.capGlow * on * breathe
@@ -562,7 +562,7 @@ export class KeyboardShowcase {
       this.tmpMat.decompose(this.tmpPos, this.tmpQuat, this.tmpScale)
       half.node.position.lerpVectors(half.fromPos, this.tmpPos, k)
       // 直線で寄せると「ずれた」ように見えるので、少し持ち上げる弧を描かせる
-      if (this.state === "handoff") half.node.position.y += Math.sin(Math.PI * k) * 0.06
+      if (this.state === "handoff") half.node.position.y += Math.sin(Math.PI * k) * HANDOFF_ARC
       half.node.quaternion.slerpQuaternions(half.fromQuat, this.tmpQuat, k)
     }
   }
