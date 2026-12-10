@@ -59,8 +59,9 @@ Corne V4 + 自作ケース(Fusion 設計 `CorneV4_Case_Tilt6_Tent18_ThumbBare`)�
    KB_OUT_DIR=/tmp/kb Blender -b --factory-startup -P assets/keyboard/build_keyboard.py
    ```
 3. meshopt で圧縮する。`-vpf` を外すと位置が量子化されて、各メッシュが無名の子ノードに分かれてしまう。
+   `-kv` を外すと、テクスチャを持たないキーキャップの UV が「未使用」として削られ、刻印が貼れなくなる。
    ```bash
-   npx --yes gltfpack -i /tmp/kb/raw.glb -o public/models/keyboard.glb -cc -kn -km -ke -vpf
+   npx --yes gltfpack -i /tmp/kb/raw.glb -o public/models/keyboard.glb -cc -kn -km -ke -vpf -kv
    ```
 4. 確認用レンダ: `Blender -b assets/keyboard/keyboard.blend -P assets/keyboard/render_preview.py -- <出力先> 0 <時刻...>`
    (第 2 引数を `1` にすると透過背景の静止画。`public/images/keyboard-still.webp` はこれを `cwebp -q 82` で変換したもの)。
