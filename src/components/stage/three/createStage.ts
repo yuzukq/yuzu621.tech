@@ -7,13 +7,22 @@ import { AVATAR_MODEL_URL, INTRO_CLIPS } from "@/components/vrm/vrmAssets"
 import type { StageHandle, StageOptions } from "../types"
 import { AvatarRig } from "./avatarRig"
 import { CameraRig } from "./cameraRig"
-import { CAMERA_SPOTS, Director, STAGE_PATH } from "./director"
+import { CAMERA_SPOTS, Director, STAGE_DISTRICTS, STAGE_PATH, STAGE_PROPS } from "./director"
+import { whenIdleAfter } from "./idle"
 import { World, readPalette } from "./world"
 
 // 全画面のcanvasのため、DPR 2 だとモバイルで描画負荷が4倍になる
 const MAX_PIXEL_RATIO = 1.5
 // タブ非表示からの復帰で delta が跳ねて演技が飛ぶのを防ぐ
 const MAX_DELTA_SEC = 0.1
+const AMBIENT_INTENSITY = 0.75
+const KEY_INTENSITY = 0.95
+// イントロの後、幕が上がりきってから背景のパネルを用意する(図柄の描画とシェーダの準備が重い)
+const PANELS_DELAY_MS = 1200
+// 画面が小さい・コアが少ない端末では、背景のパネルを減らして図柄も小さく描く
+const SMALL_SCREEN_PX = 768
+const FEW_CORES = 4
+
 // モデル取得が進捗の大半を占める。残りはパースと演技クリップの読込
 const MODEL_PROGRESS_SHARE = 0.88
 
@@ -33,8 +42,9 @@ export async function createStage({
   renderer.outputColorSpace = THREE.SRGBColorSpace
 
   const scene = new THREE.Scene()
-  scene.add(new THREE.AmbientLight(0xffffff, 0.75))
-  const key = new THREE.DirectionalLight(0xffffff, 0.95)
+  const ambient = new THREE.AmbientLight(0xffffff, AMBIENT_INTENSITY)
+  scene.add(ambient)
+  const key = new THREE.DirectionalLight(0xffffff, KEY_INTENSITY)
   key.position.set(0.8, 2.2, 1.6)
   scene.add(key)
 
@@ -58,8 +68,31 @@ export async function createStage({
 
   const rig = new CameraRig()
   scene.add(rig.camera)
-  const world = new World(STAGE_PATH, CAMERA_SPOTS)
+  const world = new World({
+    districts: STAGE_DISTRICTS,
+    corridor: STAGE_PATH,
+    avoidCameras: CAMERA_SPOTS,
+    avoidProps: STAGE_PROPS,
+    still: mode === "still",
+  })
   scene.add(world.group)
+  // どの区画が起動したかを DOM から読めるようにする(E2E は本番ビルドで動かすため dev フックが無い)
+  const publishBoot = () => {
+    canvas.dataset.boot = world.bootedIds.join(" ")
+  }
+  publishBoot()
+
+  let disposed = false
+  function preparePanels() {
+    const small =
+      Math.min(window.innerWidth, window.innerHeight) < SMALL_SCREEN_PX ||
+      (navigator.hardwareConcurrency || FEW_CORES + 1) <= FEW_CORES
+    void whenIdleAfter(PANELS_DELAY_MS)
+      .then(() => (disposed ? undefined : world.addPanels(renderer, rig.camera, scene, small)))
+      .then(() => {
+        if (!disposed && mode === "still") step(0)
+      })
+  }
 
   const viewport = { width: 1, height: 1 }
   function applySize() {
@@ -85,7 +118,10 @@ export async function createStage({
       curtain,
       viewport,
       setVisible,
-      onIntroDone,
+      onIntroDone: () => {
+        onIntroDone()
+        preparePanels()
+      },
       scene,
       renderer,
     },
@@ -131,10 +167,14 @@ export async function createStage({
       rig.apply()
       avatar.vrm.update(0)
     }
+    if (world.observe(elapsed, avatar.root.position)) publishBoot()
     // 隠している間(スロットの無いセクション)も演出の進行は止めない。次のセクションの
     // 判定と移動はここで行うため
     if (!visible && delta > 0) return
-    world.update(mode === "live" ? elapsed : 0, avatar.root.position)
+    world.update(mode === "live" ? elapsed : 0, delta, avatar.root.position, rig.camera)
+    const light = world.lightLevel(avatar.root.position)
+    ambient.intensity = AMBIENT_INTENSITY * light
+    key.intensity = KEY_INTENSITY * light
     if (render) renderer.render(scene, rig.camera)
   }
 
@@ -182,6 +222,7 @@ export async function createStage({
       avatar,
       rig,
       director,
+      world,
       pause: () => {
         cancelAnimationFrame(frameId)
         frameId = 0
@@ -202,7 +243,6 @@ export async function createStage({
     }
   }
 
-  let disposed = false
   return {
     skipIntro: () => director.skipIntro(),
     dispose: () => {

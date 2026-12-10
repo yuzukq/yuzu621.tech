@@ -155,3 +155,32 @@ test.describe('Keyboard: 自作キーボードの組み立て', () => {
     await expect(slot).toHaveAttribute('data-keyboard', 'hidden', { timeout: 20_000 });
   });
 });
+
+test.describe('3D空間: 区画の起動', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+  });
+
+  test('アバターが着いた区画から起動し、離れても点いたままになる', async ({ page }) => {
+    test.setTimeout(60_000);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto('/profile#keyboard');
+    await skipWithoutWebGL(page);
+    const canvas = page.locator('canvas[data-boot]');
+
+    await expect(canvas).toHaveAttribute('data-boot', 'keyboard', { timeout: 30_000 });
+
+    await page.locator('#products').evaluate((el) => el.scrollIntoView({ block: 'start', behavior: 'instant' }));
+    await expect(canvas).toHaveAttribute('data-boot', 'keyboard products', { timeout: 20_000 });
+  });
+
+  test('prefers-reduced-motionでは、最初から全区画が起動した姿で表示される', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto('/profile');
+    await skipWithoutWebGL(page);
+
+    await expect(page.locator('canvas[data-boot]')).toHaveAttribute('data-boot', 'hero keyboard products tech outro', {
+      timeout: 30_000,
+    });
+  });
+});

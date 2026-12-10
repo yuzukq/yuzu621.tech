@@ -51,6 +51,13 @@
   --note-warn: #f5a524;
   --note-alert: #f0554a;
 
+  /* プロフィールの3D空間(PCの中の世界)専用。プロフィールはダーク固定なので tech にだけ置く。
+     サイトのアクセント(ティール)ではなく青〜シアンの光で組む */
+  --world-void: #020409;
+  --world-horizon: #1f7fe0;
+  --world-glow: #5cc8ff;
+  --world-standby: #1b3350;
+
   color-scheme: dark;
 }
 

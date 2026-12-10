@@ -1,29 +1,62 @@
 import * as THREE from "three"
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js"
+import { HoloPanels, type HoloDistrict } from "./holoPanels"
 
 export interface WorldPalette {
   accent: THREE.Color
   accent2: THREE.Color
   ink: THREE.Color
   bg: THREE.Color
+  /** PCの中の世界の虚空(床の下・地平線より上の奥) */
+  void: THREE.Color
+  /** 起動した区画が増えるほど明るくなる地平線の光 */
+  horizon: THREE.Color
+  /** 起動した区画の床・通路・パネルの光 */
+  glow: THREE.Color
+  /** 起動前(待機中)の床の線 */
+  standby: THREE.Color
   isDark: boolean
 }
 
 export function readPalette(): WorldPalette {
   const style = getComputedStyle(document.documentElement)
-  const color = (name: string, fallback: string) =>
-    new THREE.Color((style.getPropertyValue(name) || fallback).trim())
+  const color = (name: string, fallback: string) => new THREE.Color((style.getPropertyValue(name) || fallback).trim())
   return {
     accent: color("--accent", "#39c5bb"),
     accent2: color("--accent-2", "#e12885"),
     ink: color("--ink", "#e4eceb"),
     bg: color("--bg", "#0c1214"),
+    void: color("--world-void", "#03070f"),
+    horizon: color("--world-horizon", "#1f7fe0"),
+    glow: color("--world-glow", "#5cc8ff"),
+    standby: color("--world-standby", "#1b3350"),
     isDark: document.documentElement.dataset.world !== "daily",
   }
 }
 
+/** 起動する区画(立ち位置)。id は E2E が起動状態を読むための名前 */
+export interface WorldDistrict extends HoloDistrict {
+  id: string
+}
+
 const FLOOR_SIZE = 80
+const FLOOR_OPACITY = 0.75
 const KEYCAP_COUNT = 28
+// シェーダの配列の大きさ(立ち位置の数・通路の区間の数)に合わせる
+const DISTRICTS = 5
+const NOT_BOOTED = 1e6
+// アバターがここまで近づくと、その区画が起動する
+const BOOT_RADIUS = 1.4 // m
+// 通路は、アバターの足元からこの距離だけ先まで明かりを点ける
+const CORRIDOR_LEAD = 1.3 // m
+const CORRIDOR_HALF_WIDTH = 0.62 // m
+const BACKDROP_RADIUS = 50
+// 起動した区画が増えるほど、地平線の光が強くなる(システムが起きていく)
+const HORIZON_MIN = 0.04
+// アバターのいない区画のパネルの明るさ(いる区画は 1)
+const NEAR_FLOOR = 0.3
+// 区画の外を歩いている間のアバターの明るさ。区画の中では 1
+const DIM_LIGHT = 0.74
 
 const floorVertex = /* glsl */ `
   varying vec3 vWorld;
@@ -34,14 +67,19 @@ const floorVertex = /* glsl */ `
   }
 `
 
-// 背景は透明(ページの地色)のまま、グリッド線だけを描く。遠方とアバターの足元から
-// 離れるほど薄くして、床の端やモアレが見えないようにする
+// 背景は透明のまま、線だけを描く。起動前の区画は待機色で薄く、起動した区画は中心から光が
+// 広がって明るく点いたままになる。通路はアバターが歩いたところから点く
 const floorFragment = /* glsl */ `
-  uniform vec3 uLine;
+  uniform vec3 uStandby;
   uniform vec3 uGlow;
   uniform vec3 uFocus;
   uniform float uOpacity;
   uniform float uTime;
+  uniform vec3 uStations[${DISTRICTS}];
+  uniform float uBoot[${DISTRICTS}];
+  uniform vec3 uSegA[${DISTRICTS}];
+  uniform vec3 uSegB[${DISTRICTS}];
+  uniform vec2 uLit[${DISTRICTS}];
   varying vec3 vWorld;
 
   float gridLine(vec2 p, float cell, float width) {
@@ -49,16 +87,93 @@ const floorFragment = /* glsl */ `
     return 1.0 - min(min(g.x, g.y) / width, 1.0);
   }
 
+  // 距離(m)の帯。fwidth はループの分岐の中では使えないので、画素の幅 px は先に求めて渡す
+  float band(float x, float halfWidth, float px) {
+    return 1.0 - smoothstep(halfWidth, halfWidth + px * 1.5, abs(x));
+  }
+
   void main() {
     vec2 p = vWorld.xz;
-    float minor = gridLine(p, 0.5, 1.0) * 0.35;
-    float major = gridLine(p, 2.0, 1.4);
-    float d = distance(p, uFocus.xz);
-    float fade = exp(-d * 0.16);
-    float ring = smoothstep(0.12, 0.0, abs(d - 1.1 - sin(uTime * 0.8) * 0.05)) * 0.35;
-    float a = max(minor, major) * fade + ring * exp(-d * 0.5);
-    vec3 col = mix(uLine, uGlow, ring);
-    gl_FragColor = vec4(col, a * uOpacity);
+    float px = length(fwidth(p));
+    float grid = max(gridLine(p, 0.5, 1.0) * 0.35, gridLine(p, 2.0, 1.4));
+    float far = exp(-distance(p, uFocus.xz) * 0.09);
+    float breathe = 0.75 + 0.25 * sin(uTime * 1.3);
+
+    float lit = 0.0;
+    float standby = grid * 0.07;
+    for (int i = 0; i < ${DISTRICTS}; i++) {
+      vec2 c = uStations[i].xz;
+      float d = distance(p, c);
+      // 光の広がり(7.5m)より遠い画素は、この区画の影響を受けない。モバイルの負荷を抑えるため先に抜ける
+      if (d > 9.5) continue;
+      float rings = 0.0;
+      if (d > 1.0 && d < 1.7) {
+        vec2 v = p - c;
+        rings = band(d - 1.15, 0.012, px) + band(d - 1.55, 0.03, px) * step(0.5, fract(atan(v.y, v.x) * 9.549));
+      }
+      float age = uTime - uBoot[i];
+      if (age < 0.0) {
+        standby += rings * 0.5 * breathe;
+        continue;
+      }
+      float radius = 7.5 * (1.0 - exp(-age * 1.4));
+      float inside = smoothstep(radius, radius - 1.8, d);
+      lit += grid * inside * exp(-d * 0.24) * 1.1;
+      lit += rings * smoothstep(0.0, 0.6, age);
+      // 起動の瞬間に広がっていく光の輪
+      lit += smoothstep(0.55, 0.0, abs(d - radius)) * exp(-age * 1.1) * 0.9;
+      lit += exp(-d * 1.6) * smoothstep(0.0, 0.4, age) * 0.28;
+    }
+
+    for (int j = 0; j < ${DISTRICTS}; j++) {
+      vec2 a = uSegA[j].xz;
+      vec2 ab = uSegB[j].xz - a;
+      float len = length(ab);
+      vec2 dir = ab / len;
+      float s = dot(p - a, dir);
+      float t = dot(p - a, vec2(-dir.y, dir.x));
+      if (abs(t) > ${(CORRIDOR_HALF_WIDTH + 0.2).toFixed(2)} || s < -0.2 || s > len + 0.2) continue;
+      float shape = band(abs(t) - ${CORRIDOR_HALF_WIDTH.toFixed(2)}, 0.018, px)
+        + band(t, 0.035, px) * step(0.55, fract(s * 1.6)) * 0.6;
+      vec2 range = uLit[j];
+      float on = smoothstep(range.x - 0.5, range.x, s) * (1.0 - smoothstep(range.y, range.y + 0.5, s));
+      lit += shape * on;
+      standby += shape * (1.0 - on) * 0.35 * breathe;
+    }
+
+    float focusRing = smoothstep(0.12, 0.0, abs(distance(p, uFocus.xz) - 1.1 - sin(uTime * 0.8) * 0.05)) * 0.3;
+    lit += focusRing * exp(-distance(p, uFocus.xz) * 0.5);
+
+    lit = min(lit, 1.4);
+    float a = (lit + standby) * far;
+    vec3 col = (uGlow * lit + uStandby * standby) / max(lit + standby, 1e-4);
+    gl_FragColor = vec4(col, min(a, 1.0) * uOpacity);
+    #include <colorspace_fragment>
+  }
+`
+
+const backdropVertex = /* glsl */ `
+  varying vec3 vDir;
+  void main() {
+    vec4 world = modelMatrix * vec4(position, 1.0);
+    vDir = normalize(world.xyz - cameraPosition);
+    gl_Position = projectionMatrix * viewMatrix * world;
+  }
+`
+
+// 奥行きのある暗い虚空。地平線のあたりだけ、起動した区画の数に応じて光る
+const backdropFragment = /* glsl */ `
+  uniform vec3 uVoid;
+  uniform vec3 uHorizon;
+  uniform float uPower;
+  varying vec3 vDir;
+  void main() {
+    float h = vDir.y;
+    // 空は黒に近いまま、地平線のすぐ上と床の奥だけを細い帯で光らせる
+    float x = h + 0.01;
+    float glow = exp(-max(x, 0.0) * mix(60.0, 26.0, uPower)) * exp(-max(-x, 0.0) * 40.0) * uPower;
+    vec3 col = mix(uVoid, uHorizon, min(glow, 1.0) * 0.6);
+    gl_FragColor = vec4(col, 1.0);
     #include <colorspace_fragment>
   }
 `
@@ -94,17 +209,86 @@ function seededRandom(seed: number) {
   }
 }
 
+function distanceToSegment(p: THREE.Vector3, a: THREE.Vector3, b: THREE.Vector3) {
+  const abx = b.x - a.x
+  const abz = b.z - a.z
+  const len2 = abx * abx + abz * abz
+  const t = len2 > 0 ? Math.min(Math.max(((p.x - a.x) * abx + (p.z - a.z) * abz) / len2, 0), 1) : 0
+  return Math.hypot(p.x - (a.x + abx * t), p.z - (a.z + abz * t))
+}
+
+export interface WorldOptions {
+  districts: WorldDistrict[]
+  /** 通路の折れ点(入口 → 各区画)。区間の数は区画の数と同じ */
+  corridor: THREE.Vector3[]
+  avoidCameras: THREE.Vector3[]
+  /** 背景の小物を置かない場所(作業台・棚など) */
+  avoidProps: THREE.Vector3[]
+  /** reduced-motion。最初から全区画が起動した姿で止めておく */
+  still: boolean
+}
+
+/**
+ * PCの中の世界。最初はシャットダウンしていて、アバターが区画に近づくとそこが起動し、
+ * 点いた明かりはそのページの間は点いたままになる
+ */
 export class World {
   readonly group = new THREE.Group()
   private readonly floorMaterial: THREE.ShaderMaterial
+  private readonly backdropMaterial: THREE.ShaderMaterial
+  private readonly backdrop: THREE.Mesh
   private readonly shadow: THREE.Mesh
   private readonly keycaps: THREE.InstancedMesh
   private readonly keycapData: Keycap[] = []
   private readonly keycapMaterial: THREE.MeshStandardMaterial
   private readonly dummy = new THREE.Object3D()
   private readonly disposables: Array<{ dispose(): void }> = []
+  private readonly districts: WorldDistrict[]
+  private readonly corridor: THREE.Vector3[]
+  private readonly avoidCameras: THREE.Vector3[]
+  private readonly avoidProps: THREE.Vector3[]
+  /** 区画ごとの起動時刻(秒)。floor とパネルのシェーダで共有する */
+  private readonly boot = { value: new Array<number>(DISTRICTS).fill(NOT_BOOTED) }
+  private readonly time = { value: 0 }
+  /** 区画ごとの、アバターの近さ(0〜1)。いる区画のパネルだけをはっきり見せ、他の区画のパネルは控えめにする */
+  private readonly near = { value: new Array<number>(DISTRICTS).fill(NEAR_FLOOR) }
+  /** 通路の区間ごとに、明かりが点いた範囲(区間の始点からの距離 m) */
+  private readonly lit: THREE.Vector2[]
+  private power = HORIZON_MIN
+  private panels: HoloPanels | null = null
+  private palette: WorldPalette | null = null
+  private readonly still: boolean
 
-  constructor(avoidPath: THREE.Vector3[], avoidCameras: THREE.Vector3[]) {
+  constructor(options: WorldOptions) {
+    this.districts = options.districts
+    this.corridor = options.corridor
+    this.avoidCameras = options.avoidCameras
+    this.avoidProps = options.avoidProps
+    this.still = options.still
+    this.lit = this.corridor.slice(1).map(() => new THREE.Vector2(1, 0))
+    if (this.still) {
+      this.boot.value.fill(-100)
+      this.corridor.slice(1).forEach((b, j) => this.lit[j].set(-1, this.corridor[j].distanceTo(b) + 1))
+      this.power = 1
+    }
+
+    const backdropGeometry = new THREE.SphereGeometry(BACKDROP_RADIUS, 32, 16)
+    this.backdropMaterial = new THREE.ShaderMaterial({
+      vertexShader: backdropVertex,
+      fragmentShader: backdropFragment,
+      side: THREE.BackSide,
+      depthWrite: false,
+      uniforms: {
+        uVoid: { value: new THREE.Color() },
+        uHorizon: { value: new THREE.Color() },
+        uPower: { value: this.power },
+      },
+    })
+    this.backdrop = new THREE.Mesh(backdropGeometry, this.backdropMaterial)
+    this.backdrop.renderOrder = -3
+    this.backdrop.frustumCulled = false
+    this.group.add(this.backdrop)
+
     const floorGeometry = new THREE.PlaneGeometry(FLOOR_SIZE, FLOOR_SIZE)
     floorGeometry.rotateX(-Math.PI / 2)
     this.floorMaterial = new THREE.ShaderMaterial({
@@ -113,11 +297,16 @@ export class World {
       transparent: true,
       depthWrite: false,
       uniforms: {
-        uLine: { value: new THREE.Color() },
+        uStandby: { value: new THREE.Color() },
         uGlow: { value: new THREE.Color() },
         uFocus: { value: new THREE.Vector3() },
         uOpacity: { value: 1 },
-        uTime: { value: 0 },
+        uTime: this.time,
+        uStations: { value: this.districts.map((d) => d.position) },
+        uBoot: this.boot,
+        uSegA: { value: this.corridor.slice(0, -1) },
+        uSegB: { value: this.corridor.slice(1) },
+        uLit: { value: this.lit },
       },
     })
     const floor = new THREE.Mesh(floorGeometry, this.floorMaterial)
@@ -141,13 +330,9 @@ export class World {
     const random = seededRandom(621)
     for (let i = 0; i < KEYCAP_COUNT; i++) {
       let base = new THREE.Vector3()
-      // 立ち位置と歩く道筋のまわりは空けて、アバターに重ならないようにする
-      // カメラの直前に来ると画面いっぱいのぼやけた塊になるため、カメラ位置のまわりも避ける
       for (let attempt = 0; attempt < 40; attempt++) {
         base = new THREE.Vector3((random() - 0.5) * 16, 0.3 + random() * 2.8, 3 - random() * 22)
-        const clearOfPath = avoidPath.every((p) => Math.hypot(p.x - base.x, p.z - base.z) > 2.2)
-        const clearOfCameras = avoidCameras.every((c) => c.distanceTo(base) > 2.2)
-        if (clearOfPath && clearOfCameras) break
+        if (!this.isCrowded(base, 2.2)) break
       }
       this.keycapData.push({
         base,
@@ -158,28 +343,142 @@ export class World {
     }
     this.group.add(this.keycaps)
 
-    this.disposables.push(floorGeometry, this.floorMaterial, shadowTexture, shadowGeometry, shadowMaterial, keycapGeometry, this.keycapMaterial)
+    this.disposables.push(
+      backdropGeometry,
+      this.backdropMaterial,
+      floorGeometry,
+      this.floorMaterial,
+      shadowTexture,
+      shadowGeometry,
+      shadowMaterial,
+      keycapGeometry,
+      this.keycapMaterial,
+    )
+  }
+
+  /**
+   * 立ち位置と歩く道筋・カメラの位置のまわりは空けて、アバターや手前に重ならないようにする
+   * (カメラの直前に来ると画面いっぱいのぼやけた塊になる)
+   */
+  private isCrowded(p: THREE.Vector3, clearance: number) {
+    for (let j = 0; j + 1 < this.corridor.length; j++) {
+      if (distanceToSegment(p, this.corridor[j], this.corridor[j + 1]) < clearance) return true
+    }
+    return (
+      this.districts.some((d) => Math.hypot(d.position.x - p.x, d.position.z - p.z) < clearance + 0.5) ||
+      this.avoidCameras.some((c) => c.distanceTo(p) < clearance) ||
+      this.avoidProps.some((c) => c.distanceTo(p) < clearance)
+    )
+  }
+
+  /** 起動した区画の id(並びは立ち位置の順) */
+  get bootedIds(): string[] {
+    return this.districts.filter((_, i) => this.boot.value[i] < NOT_BOOTED).map((d) => d.id)
+  }
+
+  /**
+   * アバターの位置から、区画の起動と通路の明かりを進める。描画しないフレームでも呼ぶ
+   * (舞台を隠している間に歩いた分も点けておく)。起動した区画が増えたら true
+   */
+  observe(elapsed: number, avatar: THREE.Vector3): boolean {
+    if (this.still) return false
+    let booted = false
+    this.districts.forEach((district, i) => {
+      if (this.boot.value[i] < NOT_BOOTED) return
+      if (Math.hypot(district.position.x - avatar.x, district.position.z - avatar.z) > BOOT_RADIUS) return
+      this.boot.value[i] = elapsed
+      booted = true
+    })
+    for (let j = 0; j + 1 < this.corridor.length; j++) {
+      const a = this.corridor[j]
+      const b = this.corridor[j + 1]
+      if (distanceToSegment(avatar, a, b) > CORRIDOR_HALF_WIDTH * 1.5) continue
+      const len = Math.hypot(b.x - a.x, b.z - a.z)
+      const s = ((avatar.x - a.x) * (b.x - a.x) + (avatar.z - a.z) * (b.z - a.z)) / len
+      const range = this.lit[j]
+      if (range.x > range.y) range.set(s - CORRIDOR_LEAD, s + CORRIDOR_LEAD)
+      else range.set(Math.min(range.x, s - CORRIDOR_LEAD), Math.max(range.y, s + CORRIDOR_LEAD))
+    }
+    return booted
+  }
+
+  /**
+   * アバターを照らす明るさ(0〜1)。区画の外の暗い通路を歩いている間は落とし、
+   * 起動した区画に入ると明るくなる
+   */
+  lightLevel(avatar: THREE.Vector3): number {
+    if (this.still) return 1
+    let level = 0
+    this.districts.forEach((district, i) => {
+      const age = this.time.value - this.boot.value[i]
+      if (age < 0) return
+      const near = Math.exp(-Math.hypot(district.position.x - avatar.x, district.position.z - avatar.z) * 0.35)
+      level = Math.max(level, near * THREE.MathUtils.smoothstep(age, 0, 0.9))
+    })
+    return DIM_LIGHT + (1 - DIM_LIGHT) * level
+  }
+
+  /**
+   * 区画の奥のホログラムのパネルを作る。図柄の描画とシェーダの準備が重いので、イントロの後に呼ぶ。
+   * 既に起動している区画のパネルは、作った時点から開く
+   */
+  async addPanels(renderer: THREE.WebGLRenderer, camera: THREE.Camera, scene: THREE.Scene, small: boolean) {
+    if (this.panels) return
+    const panels = new HoloPanels({
+      districts: this.districts,
+      perDistrict: small ? 3 : 5,
+      boot: this.boot,
+      near: this.near,
+      time: this.time,
+      born: this.still ? -100 : this.time.value,
+      avoid: (p) => this.isCrowded(p, 1.6),
+      small,
+    })
+    if (this.palette) panels.setColor(this.palette.glow)
+    await renderer.compileAsync(panels.mesh, camera, scene)
+    this.panels = panels
+    this.group.add(panels.mesh)
   }
 
   setPalette(palette: WorldPalette) {
+    this.palette = palette
     const u = this.floorMaterial.uniforms
-    ;(u.uLine.value as THREE.Color).copy(palette.accent)
-    ;(u.uGlow.value as THREE.Color).copy(palette.accent2)
-    u.uOpacity.value = palette.isDark ? 0.5 : 0.32
+    ;(u.uStandby.value as THREE.Color).copy(palette.standby)
+    ;(u.uGlow.value as THREE.Color).copy(palette.glow)
+    u.uOpacity.value = FLOOR_OPACITY
+    const b = this.backdropMaterial.uniforms
+    ;(b.uVoid.value as THREE.Color).copy(palette.void)
+    ;(b.uHorizon.value as THREE.Color).copy(palette.horizon)
+    this.panels?.setColor(palette.glow)
 
-    // 3色をキーキャップのMod/Alpha/Accent風に割り当てる(自作キーボードのキーセット)
-    const colors = [palette.accent, palette.accent2, palette.isDark ? new THREE.Color("#e8f1f0") : new THREE.Color("#ffffff")]
+    // 実機のキーキャップ(白・赤・黒)に、この世界の光の色を混ぜる
+    const colors = [
+      palette.glow,
+      palette.accent2,
+      palette.isDark ? new THREE.Color("#e8f1f0") : new THREE.Color("#ffffff"),
+    ]
     for (let i = 0; i < KEYCAP_COUNT; i++) {
       this.keycaps.setColorAt(i, colors[i % 7 === 0 ? 1 : i % 3 === 0 ? 0 : 2])
     }
     if (this.keycaps.instanceColor) this.keycaps.instanceColor.needsUpdate = true
   }
 
-  update(elapsed: number, avatarPosition: THREE.Vector3) {
-    this.floorMaterial.uniforms.uTime.value = elapsed
+  update(elapsed: number, delta: number, avatarPosition: THREE.Vector3, camera: THREE.Camera) {
+    this.time.value = elapsed
     ;(this.floorMaterial.uniforms.uFocus.value as THREE.Vector3).copy(avatarPosition)
     this.shadow.position.x = avatarPosition.x
     this.shadow.position.z = avatarPosition.z
+    this.backdrop.position.copy(camera.position)
+    this.districts.forEach((district, i) => {
+      const d = Math.hypot(district.position.x - avatarPosition.x, district.position.z - avatarPosition.z)
+      this.near.value[i] = NEAR_FLOOR + (1 - NEAR_FLOOR) * Math.exp(-d * 0.45)
+    })
+
+    if (!this.still) {
+      const target = HORIZON_MIN + ((1 - HORIZON_MIN) * this.bootedIds.length) / this.districts.length
+      this.power += (target - this.power) * (1 - Math.exp(-delta * 0.8))
+    }
+    this.backdropMaterial.uniforms.uPower.value = this.power
 
     for (let i = 0; i < KEYCAP_COUNT; i++) {
       const k = this.keycapData[i]
@@ -196,5 +495,6 @@ export class World {
   dispose() {
     for (const d of this.disposables) d.dispose()
     this.keycaps.dispose()
+    this.panels?.dispose()
   }
 }

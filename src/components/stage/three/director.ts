@@ -3,6 +3,7 @@ import { KEYBOARD_CLIPS, OUTRO_CLIPS, PRODUCTS_CLIPS, TECH_STACK_CLIPS } from "@
 import type { CurtainBridge, IntroKind, StageInputs, StationId } from "../types"
 import type { AvatarRig } from "./avatarRig"
 import { CameraRig, STAGE_FOV, distanceForFraming, shortestAngle, type CameraPose } from "./cameraRig"
+import { whenIdleAfter } from "./idle"
 import type { HeldHands, KeyboardShowcase } from "./keyboardShowcase"
 import { ProductPanels, type PanelTargets } from "./productPanels"
 
@@ -77,6 +78,28 @@ export const CAMERA_SPOTS = [
   ),
 ]
 
+/** 起動する区画(立ち位置ごと) */
+export const STAGE_DISTRICTS = (Object.keys(STATIONS) as StationId[]).map((id) => ({
+  id,
+  position: STATIONS[id].position,
+  cameraYaw: STATIONS[id].cameraYaw,
+}))
+/** 立ち位置のまわりに出す小物(作業台・棚)。背景の小物がこれらに重ならないよう避けるのに使う */
+export const STAGE_PROPS = [
+  STATIONS.products.position.clone().add(SHELF_OFFSET),
+  STATIONS.keyboard.position
+    .clone()
+    .add(
+      new THREE.Vector3(
+        Math.sin(STATIONS.keyboard.cameraYaw) * KEYBOARD_BENCH_FORWARD +
+          Math.cos(STATIONS.keyboard.cameraYaw) * KEYBOARD_BENCH_SIDE,
+        1,
+        Math.cos(STATIONS.keyboard.cameraYaw) * KEYBOARD_BENCH_FORWARD -
+          Math.sin(STATIONS.keyboard.cameraYaw) * KEYBOARD_BENCH_SIDE,
+      ),
+    ),
+]
+
 // 幕を支える両手・振る手が横に張り出す幅(m、余白込み)
 const INTRO_HAND_SPAN = 0.68
 const WALK_SPEED = 0.95 // m/s。walk.vrma の歩幅とテンポに合わせた値
@@ -107,15 +130,6 @@ const KEYBOARD_SETTLE_INTRUSION = 0.03
 
 // 幕が上がりきる(約0.8秒)までの間。この間にシェーダのコンパイルが入ると幕が途中で止まって見える
 const KEYBOARD_LOAD_DELAY_MS = 1000
-
-function whenIdleAfter(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    window.setTimeout(() => {
-      if ("requestIdleCallback" in window) window.requestIdleCallback(() => resolve(), { timeout: 1000 })
-      else resolve()
-    }, ms)
-  })
-}
 
 /** from から to へ k(0〜1)だけ寄せた構図を out に入れる。out は to と同じでもよい */
 function blendPose(out: CameraPose, from: CameraPose, to: CameraPose, k: number) {
@@ -164,7 +178,6 @@ export class Director {
   private keyboard: KeyboardShowcase | null = null
   private keyboardRequested = false
   private disposed = false
-  /** このページで一度組み上げたか。戻ってきた時は組み立てを繰り返さず、持った姿で出す */
   private keyboardT = 0
   private keyboardShown = false
   private readonly closePose: CameraPose = {
