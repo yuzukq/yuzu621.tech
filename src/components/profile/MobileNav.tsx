@@ -16,6 +16,7 @@ export default function MobileNav({ items }: { items: NavItem[] }) {
       dialogLabel="Page index"
       breakpointClass="md:hidden"
       triggerContainerClassName="ml-auto md:hidden"
+      themeToggle={false}
     >
       {(close) => (
         <nav className="flex flex-1 flex-col overflow-y-auto py-2">

@@ -166,3 +166,14 @@ test.describe('モバイルビュー - アンカーリンク機能', () => {
     await expect(page).toHaveURL('/');
   });
 });
+
+test.describe('プロフィールのテーマ', () => {
+  test('ライトテーマを保存していても、プロフィールはダークで表示され、切り替えボタンが無い', async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('theme-preference', 'daily'));
+    await page.emulateMedia({ colorScheme: 'light' });
+    await page.goto('/profile');
+
+    await expect(page.locator('html')).toHaveAttribute('data-world', 'tech');
+    await expect(page.getByRole('button', { name: /テーマに切り替え/ })).toHaveCount(0);
+  });
+});

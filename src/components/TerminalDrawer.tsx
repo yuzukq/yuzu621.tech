@@ -11,6 +11,8 @@ interface TerminalDrawerProps {
   dialogLabel: string
   breakpointClass: "md:hidden" | "xl:hidden"
   triggerContainerClassName?: string
+  /** 末尾にテーマの切り替えを出すか。プロフィールはダーク固定なので出さない */
+  themeToggle?: boolean
   children: (close: () => void) => ReactNode
 }
 
@@ -22,6 +24,7 @@ export default function TerminalDrawer({
   dialogLabel,
   breakpointClass,
   triggerContainerClassName,
+  themeToggle = true,
   children,
 }: TerminalDrawerProps) {
   const [open, setOpen] = useState(false)
@@ -91,7 +94,7 @@ export default function TerminalDrawer({
                   </kbd>
                   <span>close</span>
                 </div>
-                <ThemeToggle />
+                {themeToggle && <ThemeToggle />}
               </div>
             </div>
           </div>,

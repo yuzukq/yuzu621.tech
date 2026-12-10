@@ -1,5 +1,4 @@
 import NextLink from "next/link"
-import ThemeToggle from "@/components/ThemeToggle"
 import MobileNav from "./MobileNav"
 
 const NAV_ITEMS = [
@@ -23,7 +22,9 @@ export default function ProfileHeader() {
           Yuzu
         </NextLink>
 
-        <nav className="ml-auto hidden items-center gap-1 md:flex">
+        {/* 高さはモバイルのメニューボタンと同じ h-10。ヘッダーの高さを各セクションの止まり位置の余白
+            (scroll-mt-[4.5rem])に揃えるため、ボタンを外しても縮めない */}
+        <nav className="ml-auto hidden h-10 items-center gap-1 md:flex">
           {NAV_ITEMS.map((item) => (
             <NextLink
               key={item.href}
@@ -33,7 +34,6 @@ export default function ProfileHeader() {
               {item.label}
             </NextLink>
           ))}
-          <ThemeToggle />
         </nav>
 
         <MobileNav items={NAV_ITEMS} />
