@@ -1,5 +1,4 @@
 import * as THREE from "three"
-import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js"
 import { HoloPanels, type HoloDistrict } from "./holoPanels"
 
 export interface WorldPalette {
@@ -41,7 +40,6 @@ export interface WorldDistrict extends HoloDistrict {
 
 const FLOOR_SIZE = 80
 const FLOOR_OPACITY = 0.75
-const KEYCAP_COUNT = 28
 // シェーダの配列の大きさ(立ち位置の数・通路の区間の数)に合わせる
 const DISTRICTS = 5
 const NOT_BOOTED = 1e6
@@ -201,23 +199,6 @@ function createShadowTexture(): THREE.CanvasTexture {
   return new THREE.CanvasTexture(canvas)
 }
 
-interface Keycap {
-  base: THREE.Vector3
-  phase: number
-  spin: THREE.Vector3
-  scale: number
-}
-
-// 毎回同じ配置にする(リロードのたびに背景が変わると、アバターの立ち位置との
-// 重なりを確認できない)
-function seededRandom(seed: number) {
-  let s = seed
-  return () => {
-    s = (s * 16807) % 2147483647
-    return (s - 1) / 2147483646
-  }
-}
-
 function distanceToSegment(p: THREE.Vector3, a: THREE.Vector3, b: THREE.Vector3) {
   const abx = b.x - a.x
   const abz = b.z - a.z
@@ -247,10 +228,6 @@ export class World {
   private readonly backdropMaterial: THREE.ShaderMaterial
   private readonly backdrop: THREE.Mesh
   private readonly shadow: THREE.Mesh
-  private readonly keycaps: THREE.InstancedMesh
-  private readonly keycapData: Keycap[] = []
-  private readonly keycapMaterial: THREE.MeshStandardMaterial
-  private readonly dummy = new THREE.Object3D()
   private readonly disposables: Array<{ dispose(): void }> = []
   private readonly districts: WorldDistrict[]
   private readonly corridor: THREE.Vector3[]
@@ -332,27 +309,6 @@ export class World {
     this.shadow.renderOrder = -1
     this.group.add(this.shadow)
 
-    const keycapGeometry = new RoundedBoxGeometry(0.18, 0.11, 0.18, 3, 0.035)
-    this.keycapMaterial = new THREE.MeshStandardMaterial({ roughness: 0.45, metalness: 0.05 })
-    this.keycaps = new THREE.InstancedMesh(keycapGeometry, this.keycapMaterial, KEYCAP_COUNT)
-    this.keycaps.frustumCulled = false
-
-    const random = seededRandom(621)
-    for (let i = 0; i < KEYCAP_COUNT; i++) {
-      let base = new THREE.Vector3()
-      for (let attempt = 0; attempt < 40; attempt++) {
-        base = new THREE.Vector3((random() - 0.5) * 16, 0.3 + random() * 2.8, 3 - random() * 22)
-        if (!this.isCrowded(base, 2.2)) break
-      }
-      this.keycapData.push({
-        base,
-        phase: random() * Math.PI * 2,
-        spin: new THREE.Vector3(random() - 0.5, random() - 0.5, random() - 0.5).multiplyScalar(0.6),
-        scale: 0.6 + random() * 0.6,
-      })
-    }
-    this.group.add(this.keycaps)
-
     this.disposables.push(
       backdropGeometry,
       this.backdropMaterial,
@@ -361,8 +317,6 @@ export class World {
       shadowTexture,
       shadowGeometry,
       shadowMaterial,
-      keycapGeometry,
-      this.keycapMaterial,
     )
   }
 
@@ -460,13 +414,6 @@ export class World {
     ;(b.uVoid.value as THREE.Color).copy(palette.void)
     ;(b.uHorizon.value as THREE.Color).copy(palette.horizon)
     this.panels?.setColor(palette.glow)
-
-    // 白いキーキャップを主に、この世界の光の色と差し色を混ぜる
-    const colors = [palette.glow, palette.accent2, palette.ink]
-    for (let i = 0; i < KEYCAP_COUNT; i++) {
-      this.keycaps.setColorAt(i, colors[i % 7 === 0 ? 1 : i % 3 === 0 ? 0 : 2])
-    }
-    if (this.keycaps.instanceColor) this.keycaps.instanceColor.needsUpdate = true
   }
 
   update(elapsed: number, delta: number, avatarPosition: THREE.Vector3, camera: THREE.Camera) {
@@ -492,22 +439,10 @@ export class World {
       if (age >= 0) flash = Math.max(flash, Math.sin(Math.min(age / BOOT_FLASH_SEC, 1) * Math.PI) * BOOT_FLASH)
     }
     this.backdropMaterial.uniforms.uFlash.value = this.still ? 0 : flash
-
-    for (let i = 0; i < KEYCAP_COUNT; i++) {
-      const k = this.keycapData[i]
-      this.dummy.position.copy(k.base)
-      this.dummy.position.y += Math.sin(elapsed * 0.7 + k.phase) * 0.12
-      this.dummy.rotation.set(k.spin.x * elapsed + k.phase, k.spin.y * elapsed, k.spin.z * elapsed)
-      this.dummy.scale.setScalar(k.scale)
-      this.dummy.updateMatrix()
-      this.keycaps.setMatrixAt(i, this.dummy.matrix)
-    }
-    this.keycaps.instanceMatrix.needsUpdate = true
   }
 
   dispose() {
     for (const d of this.disposables) d.dispose()
-    this.keycaps.dispose()
     this.panels?.dispose()
   }
 }

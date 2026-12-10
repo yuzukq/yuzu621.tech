@@ -226,15 +226,15 @@ Escapeキーでも閉じる(`ProductDetailOverlay.tsx`と挙動を統一)。
 ## 7. 3Dの舞台とアバター(プロフィール)
 
 プロフィールはアバターが案内役になる構成。ページ全体の背後に**1枚だけ**全画面の canvas
-(`StageCanvas.tsx`、`position: fixed; z-0`)を置き、VRMアバター1体・グリッドの床・浮遊する
-キーキャップ(自作キーボードのモチーフ)・プロダクトのパネルを1つの three.js シーンで描く。
+(`StageCanvas.tsx`、`position: fixed; z-0`)を置き、VRMアバター1体・PCの中の世界(§7.9)・
+プロダクトのパネルを1つの three.js シーンで描く。
 本文(`main`、`relative z-[1]`)はその手前に重なる。
 
 - 実装: `src/components/stage/`。React 側は `StageProvider`(モード判定・イントロ判定・スロット登録)、
   `StageCanvas`(初期化と寿命)、`Curtain`(幕)、`StageSlot`(立ち位置の空箱)。three.js 側は
   `three/createStage.ts`(レンダラーとループ)、`three/director.ts`(演出の進行)、
   `three/avatarRig.ts`(VRM・クリップ・まばたき・頭の追従)、`three/cameraRig.ts`(構図)、
-  `three/world.ts`(虚空・床・通路・区画の起動・影・キーキャップ)、`three/holoPanels.ts`(区画の
+  `three/world.ts`(虚空・床・通路・区画の起動・影)、`three/holoPanels.ts`(区画の
   奥のホログラムのパネル)、`three/productPanels.ts`。
 - **立ち位置はDOMで決める**: 各セクションに `StageSlot`(`data-stage-slot`)を置き、レイアウトは
   Tailwind でレスポンシブに組む。舞台は毎フレームそのスロットの矩形を読み、アバターがスロットの
@@ -436,7 +436,7 @@ sticky headerの下に自然に着地させるためのもの。
 
 - Outro は `live` の時だけ描画する(静的な表示では不要な余白になるため)。
 - ワールド内の立ち位置は奥(-Z)へ蛇行して並ぶ。カメラの方位を立ち位置ごとに少し変えて、
-  移動したことが床のグリッドの流れで分かるようにしている。キーキャップは道筋とカメラ位置の
+  移動したことが床のグリッドの流れで分かるようにしている。背景のパネルは道筋とカメラ位置の
   まわりを避けて配置する(レンズの直前に来ると画面いっぱいのぼやけた塊になるため)。
 
 ## 7.8 自作キーボード(Keyboard セクション)
