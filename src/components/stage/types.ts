@@ -1,4 +1,4 @@
-export type StationId = "hero" | "products" | "tech" | "outro"
+export type StationId = "hero" | "keyboard" | "products" | "tech" | "outro"
 
 /** "live": 演出あり / "still": reduced-motion。Heroの静止した1枚だけを描く */
 export type StageMode = "live" | "still"

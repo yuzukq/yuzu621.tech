@@ -3,6 +3,7 @@ import ThemeToggle from "@/components/ThemeToggle"
 import MobileNav from "./MobileNav"
 
 const NAV_ITEMS = [
+  { href: "#keyboard", label: "Keyboard" },
   { href: "#products", label: "Products" },
   { href: "#tech-stack", label: "Tech Stack" },
   { href: "/", label: "Blog" },

@@ -134,3 +134,24 @@ test.describe('Products: アバターが手渡すショーケース', () => {
     await expect(page.locator('#products button').first()).toBeVisible();
   });
 });
+
+test.describe('Keyboard: 自作キーボードの組み立て', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+  });
+
+  test('自作キーボードはセクションに着くと組み上がって両手に渡り、離れるとポリゴンになって消える', async ({ page }) => {
+    // 1フレームの進みは0.1秒で頭打ちなので、CIのソフトウェア描画では演出の時間が実時間より遅れる
+    test.setTimeout(120_000);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto('/profile#keyboard');
+    await skipWithoutWebGL(page);
+    const slot = page.locator('[data-stage-slot="keyboard"]');
+
+    await expect(slot).toHaveAttribute('data-keyboard', 'assembling', { timeout: 30_000 });
+    await expect(slot).toHaveAttribute('data-keyboard', 'held', { timeout: 60_000 });
+
+    await page.locator('#tech-stack').evaluate((el) => el.scrollIntoView({ block: 'start', behavior: 'instant' }));
+    await expect(slot).toHaveAttribute('data-keyboard', 'hidden', { timeout: 20_000 });
+  });
+});

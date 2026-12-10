@@ -11,7 +11,7 @@ export default function Outro() {
   if (stage?.mode !== "live") return null
 
   return (
-    <section id="outro" data-scroll-stop="section" className="scroll-mt-20 border-t border-border py-16 md:py-24">
+    <section id="outro" data-scroll-stop="section" className="scroll-mt-[4.5rem] border-t border-border py-16 md:py-24">
       <div className="mx-auto flex max-w-6xl flex-col items-center gap-6 px-4 md:flex-row md:justify-between md:px-8">
         <div className="text-center md:text-left">
           <p className="font-body text-2xl font-extrabold text-ink md:text-3xl">

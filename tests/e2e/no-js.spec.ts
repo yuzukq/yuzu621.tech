@@ -12,6 +12,13 @@ test.describe('JS無効環境でもフェード対象のコンテンツが表示
     await expect(page.locator('#hero [data-fade]').first()).toHaveCSS('opacity', '1');
   });
 
+  test('3Dが無くても自作キーボードの完成図が表示される', async ({ page }) => {
+    await page.goto('/profile');
+    const section = page.locator('#keyboard');
+    await expect(section.getByRole('heading', { name: /自作キーボード/ })).toBeVisible();
+    await expect(section.getByRole('img', { name: /Corne V4/ })).toBeAttached();
+  });
+
   test('プロフィールのファーストビュー外のFadeInも表示される', async ({ page }) => {
     await page.goto('/profile');
 

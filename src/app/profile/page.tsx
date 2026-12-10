@@ -6,6 +6,7 @@ import ThemeSync from "@/components/ThemeSync"
 import ScrollGlide from "@/components/profile/ScrollGlide"
 import ProfileHeader from "@/components/profile/ProfileHeader"
 import Hero from "@/components/profile/Hero"
+import Keyboard from "@/components/profile/Keyboard"
 import Products from "@/components/profile/Products"
 import TechStack from "@/components/profile/TechStack"
 import Outro from "@/components/profile/Outro"
@@ -72,6 +73,7 @@ export default async function ProfilePage() {
         {/* 背後の3Dの舞台(z-0)より手前に置く */}
         <main className="relative z-[1] flex-1">
           <Hero />
+          <Keyboard />
           <Products />
           <TechStack />
           <Outro />

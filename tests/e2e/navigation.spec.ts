@@ -47,6 +47,7 @@ test.describe('アンカーリンク機能', () => {
     await page.goto('/profile');
 
     await expect(page.getByRole('link', { name: 'Yuzu' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Keyboard' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Products' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Tech Stack' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Blog' })).toBeVisible();

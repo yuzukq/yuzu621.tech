@@ -1,11 +1,12 @@
 import * as THREE from "three"
-import { OUTRO_CLIPS, PRODUCTS_CLIPS, TECH_STACK_CLIPS } from "@/components/vrm/vrmAssets"
+import { KEYBOARD_CLIPS, OUTRO_CLIPS, PRODUCTS_CLIPS, TECH_STACK_CLIPS } from "@/components/vrm/vrmAssets"
 import type { CurtainBridge, IntroKind, StageInputs, StationId } from "../types"
 import type { AvatarRig } from "./avatarRig"
 import { CameraRig, STAGE_FOV, distanceForFraming, shortestAngle, type CameraPose } from "./cameraRig"
+import type { HeldHands, KeyboardShowcase } from "./keyboardShowcase"
 import { ProductPanels, type PanelTargets } from "./productPanels"
 
-type Framing = "full" | "knees" | "thigh"
+type Framing = "full" | "knees" | "thigh" | "waist"
 
 interface Station {
   position: THREE.Vector3
@@ -16,15 +17,48 @@ interface Station {
 
 // 横一列に並べると、移動が画面の横スライドにしか見えない
 const STATIONS: Record<StationId, Station> = {
-  hero: { position: new THREE.Vector3(0, 0, -3.2), cameraYaw: 0.1, framing: "knees" },
-  products: { position: new THREE.Vector3(2.2, 0, -8.6), cameraYaw: 0.18, framing: "thigh" },
-  tech: { position: new THREE.Vector3(-1.8, 0, -11.6), cameraYaw: -0.12, framing: "thigh" },
-  outro: { position: new THREE.Vector3(0, 0, -14.2), cameraYaw: 0, framing: "full" },
+  hero: {
+    position: new THREE.Vector3(0, 0, -3.2),
+    cameraYaw: 0.1,
+    framing: "knees",
+  },
+  keyboard: {
+    position: new THREE.Vector3(-1.7, 0, -5.9),
+    cameraYaw: -0.16,
+    framing: "waist",
+  },
+  products: {
+    position: new THREE.Vector3(2.2, 0, -8.6),
+    cameraYaw: 0.18,
+    framing: "thigh",
+  },
+  tech: {
+    position: new THREE.Vector3(-1.8, 0, -11.6),
+    cameraYaw: -0.12,
+    framing: "thigh",
+  },
+  outro: {
+    position: new THREE.Vector3(0, 0, -14.2),
+    cameraYaw: 0,
+    framing: "full",
+  },
 }
 const INTRO_START = new THREE.Vector3(0, 0, 0)
 // 手前に置くと立ち姿にパネルが重なって見える
 const SHELF_OFFSET = new THREE.Vector3(0, 0, -2.6)
 const CAMERA_PITCH = 0.07
+// 組み立てる作業台。アバターの前、腰の高さに浮かべる(カメラとアバターの間)
+const KEYBOARD_BENCH_FORWARD = 0.55 // m
+const KEYBOARD_BENCH_ABOVE_HIPS = 0.04 // m
+// 組み立て中は手元を見下ろす寄りの構図にする(製品プロモーションのマクロ撮影)
+const KEYBOARD_CLOSE_PITCH = 0.85 // rad
+// キーボードの幅(0.31m)に左右の余白を足した、寄りで画面に収める幅
+const KEYBOARD_FRAME_WIDTH = 0.38 // m
+const KEYBOARD_ORBIT = 0.16 // rad。組み立て中にゆっくり回り込む振れ幅
+// 組み上がってから持ち上げ始めるまでの間(完成の一瞬を見せる)
+const KEYBOARD_ADMIRE_SEC = 0.6
+// keyboard-show の中で、両手が作業台の高さに届く時点
+const KEYBOARD_GRAB_AT = 0.28
 
 export const STAGE_PATH = [INTRO_START, ...Object.values(STATIONS).map((s) => s.position)]
 /** 各立ち位置を撮るカメラのおおよその位置。背景の小物がレンズ直前に来ないよう避けるのに使う */
@@ -62,6 +96,18 @@ const HEM_RELEASE_DROP_PX = 24
 // 手の高さが実際より高く出る
 const HEM_WATCH_AFTER_SEC = 0.5
 
+// 幕が上がりきる(約0.8秒)までの間。この間にシェーダのコンパイルが入ると幕が途中で止まって見える
+const KEYBOARD_LOAD_DELAY_MS = 1000
+
+function whenIdleAfter(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    window.setTimeout(() => {
+      if ("requestIdleCallback" in window) window.requestIdleCallback(() => resolve(), { timeout: 1000 })
+      else resolve()
+    }, ms)
+  })
+}
+
 /** ease-in-out。演出の山を自然に見せるため、タイムラインの補間はすべてこれを通す */
 function smooth(t: number) {
   const x = Math.min(Math.max(t, 0), 1)
@@ -85,6 +131,7 @@ export interface DirectorContext {
   setVisible: (visible: boolean) => void
   onIntroDone: () => void
   scene: THREE.Scene
+  renderer: THREE.WebGLRenderer
 }
 
 export class Director {
@@ -96,6 +143,18 @@ export class Director {
   private productPhase: ProductPhase = "rest"
   private productT = 0
   private panels: ProductPanels | null = null
+  private keyboard: KeyboardShowcase | null = null
+  private keyboardRequested = false
+  private disposed = false
+  /** このページで一度組み上げたか。戻ってきた時は組み立てを繰り返さず、持った姿で出す */
+  private keyboardBuilt = false
+  private keyboardT = 0
+  private keyboardShown = false
+  private readonly hands: HeldHands = {
+    left: new THREE.Vector3(),
+    right: new THREE.Vector3(),
+    yaw: 0,
+  }
   private readonly panelTargets: PanelTargets = {
     heldPos: new THREE.Vector3(),
     heldQuat: new THREE.Quaternion(),
@@ -183,9 +242,14 @@ export class Director {
     avatar.root.rotation.y = this.yaw
 
     const cam = this.ctx.rig.camera
-    avatar.lookTarget.position.copy(cam.position)
-    avatar.lookTarget.position.x += avatar.pointer.x * 0.35
-    avatar.lookTarget.position.y -= avatar.pointer.y * 0.25
+    if (this.isWatchingKeyboard()) {
+      // 組み立て中は手元を見る
+      this.keyboard!.center(avatar.lookTarget.position)
+    } else {
+      avatar.lookTarget.position.copy(cam.position)
+      avatar.lookTarget.position.x += avatar.pointer.x * 0.35
+      avatar.lookTarget.position.y -= avatar.pointer.y * 0.25
+    }
 
     if (this.panels) {
       // 棚は Products にいる間(と向かっている間)だけ見せる。他のセクションでは背景の奥に
@@ -197,6 +261,20 @@ export class Director {
       this.updatePanelTargets()
       this.panels.update(delta, elapsed, this.panelTargets)
     }
+  }
+
+  /** アバターの演技(avatar.update)の後に呼ぶ。手の位置に持ち物を合わせるため */
+  lateUpdate(delta: number, elapsed: number) {
+    const keyboard = this.keyboard
+    if (!keyboard) return
+    const { avatar } = this.ctx
+    avatar.leftHand?.getWorldPosition(this.hands.left)
+    avatar.rightHand?.getWorldPosition(this.hands.right)
+    this.hands.yaw = this.yaw
+    keyboard.update(delta, elapsed, this.hands)
+    // 組み立ての進み具合をDOMから読めるようにする(E2Eは本番ビルドで動かすため dev フックが無い)
+    const slot = this.ctx.inputs.slots.get("keyboard")
+    if (slot && slot.dataset.keyboard !== keyboard.state) slot.dataset.keyboard = keyboard.state
   }
 
   // ---------------------------------------------------------------- intro
@@ -353,6 +431,7 @@ export class Director {
     if (this.introDoneFired) return
     this.introDoneFired = true
     this.ctx.onIntroDone()
+    this.preloadNear()
   }
 
   // ---------------------------------------------------------------- stations
@@ -415,10 +494,12 @@ export class Director {
     }
     if (station.id === "tech") this.updateTech()
     if (station.id === "products") this.updateProducts(delta)
+    if (station.id === "keyboard") this.updateKeyboard(delta)
   }
 
   /** 誰も見ていない間に移動した場合は、歩かせずにその場へ立たせる */
   private teleport(to: StationId) {
+    this.leaveKeyboard()
     this.placeAt(STATIONS[to].position, this.yaw)
     this.phase = { kind: "station", id: to, t: 0 }
     this.panels?.returnAll()
@@ -433,8 +514,12 @@ export class Director {
     const { avatar } = this.ctx
     const dist = avatar.root.position.distanceTo(STATIONS[to].position)
     const speed = Math.max(WALK_SPEED, dist / MAX_TRAVEL_SEC)
+    this.leaveKeyboard()
     this.phase = { kind: "travel", to, speed }
-    avatar.play("walk", { fade: 0.25, timeScale: Math.min(speed / WALK_SPEED, MAX_WALK_TIME_SCALE) })
+    avatar.play("walk", {
+      fade: 0.25,
+      timeScale: Math.min(speed / WALK_SPEED, MAX_WALK_TIME_SCALE),
+    })
     this.panels?.returnAll()
     this.productPhase = "rest"
     this.productIndex = -1
@@ -459,6 +544,10 @@ export class Director {
         this.productIndex = -1
         avatar.play("hero-idle", { fade: 0.4 })
         break
+      case "keyboard":
+        avatar.play("hero-idle", { fade: 0.4 })
+        this.enterKeyboard()
+        break
     }
   }
 
@@ -475,6 +564,29 @@ export class Director {
     const { avatar } = this.ctx
     if (id === "tech") void avatar.ensureClips(TECH_STACK_CLIPS)
     if (id === "outro") void avatar.ensureClips(OUTRO_CLIPS)
+    // イントロ中は読まない: Hero のすぐ下なので「2画面以内」に最初から入り、GLB の解析と
+    // シェーダの準備がイントロの演技やファーストビューの描画と取り合いになる
+    if (id === "keyboard" && (this.introDoneFired || this.activeStation() === "keyboard")) {
+      void avatar.ensureClips(KEYBOARD_CLIPS)
+      if (!this.keyboardRequested) {
+        this.keyboardRequested = true
+        // 分解のシェーダや meshopt のデコーダは、ここへ来るまで読まない(最初の three 一式を軽くする)。
+        // 幕を飛ばしてすぐここへ来た時も、幕が上がりきるのを待ってから重い準備を始める
+        void whenIdleAfter(KEYBOARD_LOAD_DELAY_MS)
+          .then(() => import("./keyboardShowcase"))
+          .then(async ({ KeyboardShowcase }) => {
+            if (this.disposed) return
+            const keyboard = new KeyboardShowcase(this.ctx.renderer, this.ctx.scene, this.ctx.rig.camera)
+            this.keyboard = keyboard
+            this.placeKeyboard()
+            this.ctx.scene.add(keyboard.group)
+            await keyboard.load()
+            if (this.disposed) return
+            // 着いた後に読み終わったら、その場で始める
+            if (this.phase.kind === "station" && this.phase.id === "keyboard") this.enterKeyboard()
+          })
+      }
+    }
     if (id === "products") {
       void avatar.ensureClips(PRODUCTS_CLIPS)
       if (!this.panels && this.ctx.inputs.productThumbnails.length > 0) {
@@ -485,8 +597,9 @@ export class Director {
     }
   }
 
-  setAccent(color: THREE.Color) {
+  setAccent(color: THREE.Color, glow: THREE.Color) {
     this.panels?.setAccent(color)
+    this.keyboard?.setColors(color, glow)
   }
 
   private updateTech() {
@@ -496,7 +609,12 @@ export class Director {
       this.lastTechToken = token
       // 前の演技が終わっていなくても頭から再生し直す。カテゴリを連続で送られても
       // 都度反応できるように
-      avatar.play("present-card", { fade: 0.04, once: true, timeScale: PULSE_TIME_SCALE, restart: true })
+      avatar.play("present-card", {
+        fade: 0.04,
+        once: true,
+        timeScale: PULSE_TIME_SCALE,
+        restart: true,
+      })
     }
     if (avatar.current() === "present-card" && avatar.progress("present-card") >= 1) {
       if (!avatar.play("tech-idle", { fade: 0.12 })) avatar.play("hero-idle", { fade: 0.12 })
@@ -577,6 +695,95 @@ export class Director {
     }
   }
 
+  // ---------------------------------------------------------------- keyboard
+
+  private placeKeyboard() {
+    const station = STATIONS.keyboard
+    const forward = this.tmp.set(Math.sin(station.cameraYaw), 0, Math.cos(station.cameraYaw))
+    const bench = station.position.clone().addScaledVector(forward, KEYBOARD_BENCH_FORWARD)
+    bench.y = this.ctx.avatar.metrics.hips + KEYBOARD_BENCH_ABOVE_HIPS
+    this.keyboard?.place(bench, station.cameraYaw)
+  }
+
+  private enterKeyboard() {
+    const keyboard = this.keyboard
+    if (!keyboard?.loaded) return
+    this.keyboardT = 0
+    this.keyboardShown = false
+    const held = this.keyboardBuilt && this.ctx.avatar.has("keyboard-hold")
+    keyboard.enter(held)
+    if (held) {
+      this.keyboardShown = true
+      this.ctx.avatar.play("keyboard-hold", { fade: 0.4 })
+    }
+  }
+
+  private leaveKeyboard() {
+    if (!this.keyboard) return
+    this.keyboard.leave()
+    this.ctx.rig.followRate = 4
+  }
+
+  private isWatchingKeyboard() {
+    return (
+      this.phase.kind === "station" &&
+      this.phase.id === "keyboard" &&
+      (this.keyboard?.state === "assembling" || this.keyboard?.state === "assembled")
+    )
+  }
+
+  private updateKeyboard(delta: number) {
+    const keyboard = this.keyboard
+    const { avatar, rig } = this.ctx
+    if (!keyboard?.loaded) return
+    if (keyboard.completed) this.keyboardBuilt = true
+
+    if (keyboard.state === "assembling" || keyboard.state === "assembled") {
+      this.keyboardCloseUp(rig.goal)
+      rig.followRate = 2.2
+    } else {
+      // 持ち上げたら、両手で見せている姿まで引く
+      rig.followRate = 1.4
+    }
+
+    if (keyboard.state === "assembled") {
+      this.keyboardT += delta
+      if (this.keyboardT >= KEYBOARD_ADMIRE_SEC && !this.keyboardShown) {
+        // 持ち上げる演技がまだ読めていなければ、読み終わるまで作業台に置いたまま見せる
+        this.keyboardShown = avatar.play("keyboard-show", {
+          fade: 0.3,
+          once: true,
+        })
+      }
+      if (this.keyboardShown && avatar.has("keyboard-show") && avatar.progress("keyboard-show") >= KEYBOARD_GRAB_AT) {
+        keyboard.grab()
+      }
+    }
+    if (avatar.current() === "keyboard-show" && avatar.progress("keyboard-show") >= 1) {
+      avatar.play("keyboard-hold", { fade: 0.25 })
+    }
+  }
+
+  /** 作業台を見下ろす寄りの構図。縦長の画面でも幅が収まる距離まで引く */
+  private keyboardCloseUp(pose: CameraPose) {
+    const keyboard = this.keyboard!
+    const station = STATIONS.keyboard
+    keyboard.center(pose.target)
+    const slot = this.ctx.inputs.slots.get("keyboard")
+    const rect = slot?.getBoundingClientRect()
+    const { width, height } = this.ctx.viewport
+    const widthRatio = rect && rect.width > 0 ? rect.width / width : 0.9
+    const halfTan = Math.tan(THREE.MathUtils.degToRad(STAGE_FOV / 2)) * (width / height)
+    pose.distance = KEYBOARD_FRAME_WIDTH / 2 / (halfTan * Math.max(widthRatio, 0.3))
+    pose.pitch = KEYBOARD_CLOSE_PITCH
+    pose.yaw = station.cameraYaw + Math.sin(keyboard.progress * Math.PI - Math.PI / 2) * KEYBOARD_ORBIT
+    if (rect && rect.width > 0) {
+      pose.anchor.set((rect.left + rect.width / 2) / width, (rect.top + rect.height / 2) / height)
+    } else {
+      pose.anchor.set(0.5, 0.55)
+    }
+  }
+
   // ---------------------------------------------------------------- helpers
 
   private placeAt(position: THREE.Vector3, yaw: number) {
@@ -590,7 +797,13 @@ export class Director {
     const station = STATIONS[id]
     const { metrics } = this.ctx.avatar
     const top = metrics.headTop + 0.06
-    const bottom = station.framing === "full" ? -0.06 : station.framing === "knees" ? metrics.knee : metrics.hips - 0.22
+    const bottom = {
+      full: -0.06,
+      knees: metrics.knee,
+      thigh: metrics.hips - 0.22,
+      // 両手で胸の前に持った物が主役。腰から上に寄せて、持ち物が小さくなりすぎないようにする
+      waist: metrics.hips + 0.02,
+    }[station.framing]
     const slot = this.ctx.inputs.slots.get(id)
     const rect = slot?.getBoundingClientRect()
     const { width, height } = this.ctx.viewport
@@ -619,6 +832,8 @@ export class Director {
   }
 
   dispose() {
+    this.disposed = true
     this.panels?.dispose()
+    this.keyboard?.dispose()
   }
 }

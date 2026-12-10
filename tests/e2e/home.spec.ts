@@ -82,6 +82,16 @@ test.describe('区切りのよい位置で止まるスクロール(/profile)', (
         await page.waitForTimeout(30);
       }
       await page.waitForTimeout(900);
+      // 送り先が遠い(ピン区間の先頭まで1画面以上)と、900ms ではまだ動いていることがある
+      await page.waitForFunction(
+        () =>
+          new Promise<boolean>((resolve) => {
+            const before = window.scrollY;
+            setTimeout(() => resolve(window.scrollY === before), 200);
+          }),
+        null,
+        { timeout: 5_000 },
+      );
       rests.push(
         await page.evaluate(() => {
           const header = document.querySelector('header')?.getBoundingClientRect().bottom ?? 0;
@@ -98,7 +108,7 @@ test.describe('区切りのよい位置で止まるスクロール(/profile)', (
   test('各セクションの先頭が止まり位置になっている', async ({ page }) => {
     await page.goto('/profile');
 
-    for (const id of ['#hero', '#products', '#tech-stack', '#outro']) {
+    for (const id of ['#hero', '#keyboard', '#products', '#tech-stack', '#outro']) {
       await expect(page.locator(id)).toHaveAttribute('data-scroll-stop', 'section');
     }
   });

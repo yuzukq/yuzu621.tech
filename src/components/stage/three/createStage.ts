@@ -87,6 +87,7 @@ export async function createStage({
       setVisible,
       onIntroDone,
       scene,
+      renderer,
     },
     // 読込中にスクロール等で幕が自分から上がっていたら、イントロは演じない
     mode === "live" && curtain?.isWaiting() ? intro : "none",
@@ -104,7 +105,7 @@ export async function createStage({
   function applyPalette() {
     const palette = readPalette()
     world.setPalette(palette)
-    director.setAccent(palette.accent)
+    director.setAccent(palette.accent, palette.accent2)
   }
   applyPalette()
   const themeObserver = new MutationObserver(applyPalette)
@@ -120,10 +121,12 @@ export async function createStage({
     if (mode === "live") {
       director.update(delta, elapsed)
       avatar.update(delta)
+      director.lateUpdate(delta, elapsed)
       rig.update(delta)
     } else {
       // reduced-motion: 演技もカメラの追従もしない。スロットの位置にだけ合わせ続ける
       director.update(0, elapsed)
+      director.lateUpdate(0, elapsed)
       rig.snap()
       rig.apply()
       avatar.vrm.update(0)
