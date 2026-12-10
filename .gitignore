@@ -51,3 +51,7 @@ next-env.d.ts
 
 # Blender のバックアップ
 *.blend1
+
+# 自作キーボードの設計データ(印刷に使える形状のため公開しない。ローカルにだけ置く)
+/assets/keyboard/stl/
+/assets/keyboard/*.blend

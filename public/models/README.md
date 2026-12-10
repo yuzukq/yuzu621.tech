@@ -53,7 +53,7 @@ Corne V4 + 自作ケース(Fusion 設計 `CorneV4_Case_Tilt6_Tent18_ThumbBare`)�
 再生成の手順:
 
 1. Fusion でボディごとにバイナリ STL を書き出す(メッシュ精度は「中」)。ファイル名は `<コンポーネント>__<ボディ>.stl`。
-   書き出し済みの STL は `assets/keyboard/stl/` にあります。
+   書き出し先は `assets/keyboard/stl/`(設計データのため Git には含めず、ローカルにだけ置く)。
 2. Blender(5.x)でスクリプトを実行する。`assets/keyboard/keyboard.blend` と `raw.glb` ができる。
    ```bash
    KB_OUT_DIR=/tmp/kb Blender -b --factory-startup -P assets/keyboard/build_keyboard.py
