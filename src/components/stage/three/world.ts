@@ -1,5 +1,6 @@
 import * as THREE from "three"
 import { HoloPanels, type HoloDistrict } from "./holoPanels"
+import { RING_CENTER, RING_RADIUS, RING_STEP, RING_STOPS } from "./ring"
 
 export interface WorldPalette {
   accent: THREE.Color
@@ -45,6 +46,10 @@ const RELIEF_DEPTH = 0.13 // m
 const RELIEF_STACK = 0.0015 // m
 // 台座の外周の半径。assets/world/build_world.py の PAD_PROFILE と合わせる
 const PAD_OUTER_RADIUS = 1.75 // m
+// 通路の1区間(隣り合う立ち位置の間)の、円周に沿った長さ
+const ARC_LENGTH = RING_STEP * RING_RADIUS
+// 輪が閉じる時に、入口へ戻る区間を点けていく速さ(m/s)
+const CLOSING_SPEED = 6
 const FLOOR_OPACITY = 0.75
 // シェーダの配列の大きさ(立ち位置の数・通路の区間の数)に合わせる
 const DISTRICTS = 5
@@ -84,9 +89,9 @@ const floorPattern = /* glsl */ `
   uniform float uTime;
   uniform vec3 uStations[${DISTRICTS}];
   uniform float uBoot[${DISTRICTS}];
-  uniform vec3 uSegA[${DISTRICTS}];
-  uniform vec3 uSegB[${DISTRICTS}];
-  uniform vec2 uLit[${DISTRICTS}];
+  uniform vec3 uRingCenter;
+  uniform vec3 uStops[${RING_STOPS}];
+  uniform vec2 uLit[${RING_STOPS}];
   varying vec3 vWorld;
 
   float gridLine(vec2 p, float cell, float width) {
@@ -134,21 +139,21 @@ const floorPattern = /* glsl */ `
       lit += exp(-d * 1.6) * smoothstep(0.0, 0.4, age) * 0.28;
     }
 
-    for (int j = 0; j < ${DISTRICTS}; j++) {
-      vec2 a = uSegA[j].xz;
-      vec2 ab = uSegB[j].xz - a;
-      float len = length(ab);
-      vec2 dir = ab / len;
-      float s = dot(p - a, dir);
-      float t = dot(p - a, vec2(-dir.y, dir.x));
-      if (abs(t) > ${(CORRIDOR_HALF_WIDTH + 0.2).toFixed(2)} || s < -0.2 || s > len + 0.2) continue;
+    // 通路は円周に沿った輪。区間 j は立ち位置 j から j+1 まで(最後の区間は入口へ戻る)
+    vec2 v = p - uRingCenter.xz;
+    float t = length(v) - ${RING_RADIUS.toFixed(2)};
+    if (abs(t) < ${(CORRIDOR_HALF_WIDTH + 0.2).toFixed(2)}) {
+      float theta = atan(v.x, -v.y);
+      if (theta < 0.0) theta += 6.2831853;
+      int j = min(int(theta / ${RING_STEP.toFixed(6)}), ${RING_STOPS - 1});
+      float s = (theta - float(j) * ${RING_STEP.toFixed(6)}) * ${RING_RADIUS.toFixed(2)};
       // 線は台座の上には引かない(台座を貫いて見える)
-      float onPad = step(min(distance(p, a), distance(p, uSegB[j].xz)), ${PAD_OUTER_RADIUS.toFixed(2)});
+      float onPad = step(min(distance(p, uStops[j].xz), distance(p, uStops[(j + 1) % ${RING_STOPS}].xz)), ${PAD_OUTER_RADIUS.toFixed(2)});
       float shape = band(abs(t) - ${CORRIDOR_HALF_WIDTH.toFixed(2)}, 0.018, px) * (1.0 - onPad);
       vec2 range = uLit[j];
       float on = smoothstep(range.x - 0.5, range.x, s) * (1.0 - smoothstep(range.y, range.y + 0.5, s));
       lit += shape * on;
-      area = max(area, on * 0.8);
+      area = max(area, on * 0.8 * step(abs(t), ${CORRIDOR_HALF_WIDTH.toFixed(2)}));
       standby += shape * (1.0 - on) * 0.35 * breathe;
     }
 
@@ -179,9 +184,14 @@ const reliefVertex = /* glsl */ `
   varying vec3 vNormalW;
   varying float vGroove;
   void main() {
-    vec4 world = modelMatrix * instanceMatrix * vec4(position, 1.0);
+    // 台座は立ち位置ごとのインスタンス、通路の輪は1つのメッシュ
+    mat4 m = modelMatrix;
+    #ifdef USE_INSTANCING
+      m = modelMatrix * instanceMatrix;
+    #endif
+    vec4 world = m * vec4(position, 1.0);
     vWorld = world.xyz;
-    vNormalW = normalize(mat3(modelMatrix * instanceMatrix) * normal);
+    vNormalW = normalize(mat3(m) * normal);
     vGroove = color.r;
     gl_Position = projectionMatrix * viewMatrix * world;
   }
@@ -197,10 +207,9 @@ const reliefFragment = /* glsl */ `
 
   void main() {
     #ifdef WALK
-      for (int j = 0; j < ${DISTRICTS}; j++) {
-        if (distance(vWorld.xz, uSegA[j].xz) < ${PAD_OUTER_RADIUS.toFixed(2)}) discard;
+      for (int j = 0; j < ${RING_STOPS}; j++) {
+        if (distance(vWorld.xz, uStops[j].xz) < ${PAD_OUTER_RADIUS.toFixed(2)}) discard;
       }
-      if (distance(vWorld.xz, uSegB[${DISTRICTS - 1}].xz) < ${PAD_OUTER_RADIUS.toFixed(2)}) discard;
     #endif
     vec3 l = floorLight(vWorld.xz);
     vec3 n = normalize(vNormalW);
@@ -260,18 +269,10 @@ function createShadowTexture(): THREE.CanvasTexture {
   return new THREE.CanvasTexture(canvas)
 }
 
-function distanceToSegment(p: THREE.Vector3, a: THREE.Vector3, b: THREE.Vector3) {
-  const abx = b.x - a.x
-  const abz = b.z - a.z
-  const len2 = abx * abx + abz * abz
-  const t = len2 > 0 ? Math.min(Math.max(((p.x - a.x) * abx + (p.z - a.z) * abz) / len2, 0), 1) : 0
-  return Math.hypot(p.x - (a.x + abx * t), p.z - (a.z + abz * t))
-}
-
 export interface WorldOptions {
   districts: WorldDistrict[]
-  /** 通路の折れ点(入口 → 各区画)。区間の数は区画の数と同じ */
-  corridor: THREE.Vector3[]
+  /** 円周上の立ち位置(入口 → 各区画)。台座を置き、通路の輪の区切りにする */
+  stops: THREE.Vector3[]
   avoidCameras: THREE.Vector3[]
   /** 背景の小物を置かない場所(作業台・棚など) */
   avoidProps: THREE.Vector3[]
@@ -296,7 +297,7 @@ export class World {
   private readonly shadow: THREE.Mesh
   private readonly disposables: Array<{ dispose(): void }> = []
   private readonly districts: WorldDistrict[]
-  private readonly corridor: THREE.Vector3[]
+  private readonly stops: THREE.Vector3[]
   private readonly avoidCameras: THREE.Vector3[]
   private readonly avoidProps: THREE.Vector3[]
   /** 区画ごとの起動時刻(秒)。floor とパネルのシェーダで共有する */
@@ -304,8 +305,10 @@ export class World {
   private readonly time = { value: 0 }
   /** 区画ごとの、アバターの近さ(0〜1)。いる区画のパネルだけをはっきり見せ、他の区画のパネルは控えめにする */
   private readonly near = { value: new Array<number>(DISTRICTS).fill(NEAR_FLOOR) }
-  /** 通路の区間ごとに、明かりが点いた範囲(区間の始点からの距離 m) */
+  /** 通路の区間ごとに、明かりが点いた範囲(区間の始点からの円周に沿った距離 m) */
   private readonly lit: THREE.Vector2[]
+  /** 最後の区画が起動して、入口へ戻る区間が点き始めた時刻。輪が閉じて、システムが起ききる */
+  private closingAt = NOT_BOOTED
   private power = HORIZON_MIN
   private panels: HoloPanels | null = null
   private palette: WorldPalette | null = null
@@ -313,14 +316,14 @@ export class World {
 
   constructor(options: WorldOptions) {
     this.districts = options.districts
-    this.corridor = options.corridor
+    this.stops = options.stops
     this.avoidCameras = options.avoidCameras
     this.avoidProps = options.avoidProps
     this.still = options.still
-    this.lit = this.corridor.slice(1).map(() => new THREE.Vector2(1, 0))
+    this.lit = Array.from({ length: RING_STOPS }, () => new THREE.Vector2(1, 0))
     if (this.still) {
       this.boot.value.fill(-100)
-      this.corridor.slice(1).forEach((b, j) => this.lit[j].set(-1, this.corridor[j].distanceTo(b) + 1))
+      for (const range of this.lit) range.set(-1, ARC_LENGTH + 1)
       this.power = 1
     }
 
@@ -357,8 +360,8 @@ export class World {
         uTime: this.time,
         uStations: { value: this.districts.map((d) => d.position) },
         uBoot: this.boot,
-        uSegA: { value: this.corridor.slice(0, -1) },
-        uSegB: { value: this.corridor.slice(1) },
+        uRingCenter: { value: RING_CENTER },
+        uStops: { value: this.stops },
         uLit: { value: this.lit },
       },
     })
@@ -376,8 +379,8 @@ export class World {
       uTime: this.time,
       uStations: u.uStations,
       uBoot: this.boot,
-      uSegA: u.uSegA,
-      uSegB: u.uSegB,
+      uRingCenter: u.uRingCenter,
+      uStops: u.uStops,
       uLit: u.uLit,
     }
     this.reliefMaterial = new THREE.ShaderMaterial({
@@ -433,34 +436,23 @@ export class World {
       return mesh?.geometry ?? null
     }
     const pad = geometry("pad")
-    const walk = geometry("walk")
+    const ring = geometry("ring")
     this.frameGeometry = geometry("frame")
-    if (!pad || !walk) return
+    if (!pad || !ring) return
 
-    const pads = new THREE.InstancedMesh(pad, this.reliefMaterial, this.corridor.length)
+    const pads = new THREE.InstancedMesh(pad, this.reliefMaterial, this.stops.length)
     const dummy = new THREE.Object3D()
-    this.corridor.forEach((p, i) => {
+    this.stops.forEach((p, i) => {
       dummy.position.set(p.x, -RELIEF_STACK * i, p.z)
       dummy.updateMatrix()
       pads.setMatrixAt(i, dummy.matrix)
     })
-    const walks = new THREE.InstancedMesh(walk, this.walkMaterial, this.corridor.length - 1)
-    for (let j = 0; j + 1 < this.corridor.length; j++) {
-      const a = this.corridor[j]
-      const b = this.corridor[j + 1]
-      // 台座より少し低くして、台座の上へ乗り上げる形にする
-      dummy.position.set(a.x, -RELIEF_STACK * (this.corridor.length + j), a.z)
-      dummy.rotation.set(0, Math.atan2(b.x - a.x, b.z - a.z), 0)
-      dummy.scale.set(1, 1, Math.hypot(b.x - a.x, b.z - a.z))
-      dummy.updateMatrix()
-      walks.setMatrixAt(j, dummy.matrix)
-    }
-    for (const mesh of [pads, walks]) {
-      mesh.frustumCulled = false
-      this.group.add(mesh)
-      this.disposables.push(mesh)
-    }
-    this.disposables.push(pad, walk)
+    pads.frustumCulled = false
+    // 通路の輪は円の中心に置く。台座より少し低くして、台座の縁へ乗り上げる形にする
+    const walk = new THREE.Mesh(ring, this.walkMaterial)
+    walk.position.set(RING_CENTER.x, -RELIEF_STACK * (this.stops.length + 1), RING_CENTER.z)
+    this.group.add(pads, walk)
+    this.disposables.push(pads, pad, ring)
     if (this.frameGeometry) this.disposables.push(this.frameGeometry)
     this.floor.position.y = -RELIEF_DEPTH
   }
@@ -470,9 +462,7 @@ export class World {
    * (カメラの直前に来ると画面いっぱいのぼやけた塊になる)
    */
   private isCrowded(p: THREE.Vector3, clearance: number) {
-    for (let j = 0; j + 1 < this.corridor.length; j++) {
-      if (distanceToSegment(p, this.corridor[j], this.corridor[j + 1]) < clearance) return true
-    }
+    if (Math.abs(Math.hypot(p.x - RING_CENTER.x, p.z - RING_CENTER.z) - RING_RADIUS) < clearance) return true
     return (
       this.districts.some((d) => Math.hypot(d.position.x - p.x, d.position.z - p.z) < clearance + 0.5) ||
       this.avoidCameras.some((c) => c.distanceTo(p) < clearance) ||
@@ -498,16 +488,19 @@ export class World {
       this.boot.value[i] = elapsed
       booted = true
     })
-    for (let j = 0; j + 1 < this.corridor.length; j++) {
-      const a = this.corridor[j]
-      const b = this.corridor[j + 1]
-      if (distanceToSegment(avatar, a, b) > CORRIDOR_HALF_WIDTH * 1.5) continue
-      const len = Math.hypot(b.x - a.x, b.z - a.z)
-      const s = ((avatar.x - a.x) * (b.x - a.x) + (avatar.z - a.z) * (b.z - a.z)) / len
+    const dx = avatar.x - RING_CENTER.x
+    const dz = avatar.z - RING_CENTER.z
+    if (Math.abs(Math.hypot(dx, dz) - RING_RADIUS) <= CORRIDOR_HALF_WIDTH * 1.5) {
+      let theta = Math.atan2(dx, -dz)
+      if (theta < 0) theta += Math.PI * 2
+      const j = Math.min(Math.floor(theta / RING_STEP), RING_STOPS - 1)
+      const s = (theta - j * RING_STEP) * RING_RADIUS
       const range = this.lit[j]
       if (range.x > range.y) range.set(s - CORRIDOR_LEAD, s + CORRIDOR_LEAD)
       else range.set(Math.min(range.x, s - CORRIDOR_LEAD), Math.max(range.y, s + CORRIDOR_LEAD))
     }
+    // 最後の区画が起動したら、入口へ戻る区間も点けて輪を閉じる
+    if (this.closingAt === NOT_BOOTED && this.boot.value[DISTRICTS - 1] < NOT_BOOTED) this.closingAt = elapsed
     return booted
   }
 
@@ -573,6 +566,12 @@ export class World {
   /** presence: アバターが見えている度合い(ワープで消えている間は足元の影も消す) */
   update(elapsed: number, delta: number, avatarPosition: THREE.Vector3, camera: THREE.Camera, presence = 1) {
     this.time.value = elapsed
+    if (elapsed >= this.closingAt) {
+      const range = this.lit[RING_STOPS - 1]
+      range.y = Math.max(range.y, (elapsed - this.closingAt) * CLOSING_SPEED)
+      if (range.x > range.y) range.x = -1
+      else range.x = Math.min(range.x, -1)
+    }
     ;(this.floorMaterial.uniforms.uFocus.value as THREE.Vector3).copy(avatarPosition)
     this.shadow.position.x = avatarPosition.x
     this.shadow.position.z = avatarPosition.z

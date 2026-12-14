@@ -14,6 +14,7 @@ import {
 import { whenIdleAfter } from "./idle"
 import type { HeldHands, KeyboardShowcase } from "./keyboardShowcase"
 import { ProductPanels, type PanelTargets } from "./productPanels"
+import { RING_RADIUS, RING_STEP, ringPoint, ringYaw } from "./ring"
 import { AvatarWarp, WarpBurst } from "./warp"
 
 type Framing = "full" | "knees" | "thigh" | "waist"
@@ -25,37 +26,30 @@ interface Station {
   framing: Framing
 }
 
-// 横一列に並べると、移動が画面の横スライドにしか見えない
-const STATIONS: Record<StationId, Station> = {
-  hero: {
-    position: new THREE.Vector3(0, 0, -3.2),
-    cameraYaw: 0.1,
-    framing: "knees",
-  },
-  keyboard: {
-    position: new THREE.Vector3(-1.7, 0, -5.9),
-    cameraYaw: -0.16,
-    framing: "waist",
-  },
-  products: {
-    position: new THREE.Vector3(2.2, 0, -8.6),
-    cameraYaw: 0.18,
-    framing: "thigh",
-  },
-  tech: {
-    position: new THREE.Vector3(-1.8, 0, -11.6),
-    cameraYaw: -0.12,
-    framing: "thigh",
-  },
-  outro: {
-    position: new THREE.Vector3(0, 0, -14.2),
-    cameraYaw: 0,
-    framing: "full",
-  },
+/** 円周上の stop 番目(入口が 0)の立ち位置 */
+function ringStation(stop: number, framing: Framing): Station {
+  return { position: ringPoint(stop * RING_STEP), cameraYaw: ringYaw(stop * RING_STEP), framing }
 }
-const INTRO_START = new THREE.Vector3(0, 0, 0)
-// 手前に置くと立ち姿にパネルが重なって見える
-const SHELF_OFFSET = new THREE.Vector3(0, 0, -2.6)
+
+const STATIONS: Record<StationId, Station> = {
+  hero: ringStation(1, "knees"),
+  keyboard: ringStation(2, "waist"),
+  products: ringStation(3, "thigh"),
+  tech: ringStation(4, "thigh"),
+  outro: ringStation(5, "full"),
+}
+const INTRO_START = ringPoint(0)
+// 棚はカメラから見てアバターの奥に置く(手前に置くと立ち姿にパネルが重なって見える)
+const SHELF_DEPTH = 2.6 // m
+const SHELF_POSITION = STATIONS.products.position
+  .clone()
+  .add(
+    new THREE.Vector3(
+      -Math.sin(STATIONS.products.cameraYaw) * SHELF_DEPTH,
+      0,
+      -Math.cos(STATIONS.products.cameraYaw) * SHELF_DEPTH,
+    ),
+  )
 const CAMERA_PITCH = 0.07
 // 組み立てる作業台。寄りの画角にアバターが入らないよう、画面で見て右へ離して腰の高さに浮かべる。
 // 組み上がると両手まで飛んでくる
@@ -95,7 +89,7 @@ export const STAGE_DISTRICTS = (Object.keys(STATIONS) as StationId[]).map((id) =
 }))
 /** 立ち位置のまわりに出す小物(作業台・棚)。背景の小物がこれらに重ならないよう避けるのに使う */
 export const STAGE_PROPS = [
-  STATIONS.products.position.clone().add(SHELF_OFFSET),
+  SHELF_POSITION,
   STATIONS.keyboard.position
     .clone()
     .add(
@@ -174,7 +168,7 @@ interface Travel {
   t: number
   /** 消え始めた時点の消え具合(現れる途中で次へ移る時は 0 より大きい) */
   from: number
-  /** 光の粒が走る、通路に沿った距離(m)の始点と終点 */
+  /** 光の粒が走る、円周上の角度(rad)の始点と終点 */
   d0: number
   d1: number
   flySec: number
@@ -189,26 +183,11 @@ type Phase =
   | Travel
   | { kind: "station"; id: StationId; t: number }
 
-const PATH_LENGTHS = STAGE_PATH.reduce<number[]>(
-  (acc, p, i) => (i === 0 ? [0] : [...acc, acc[i - 1] + p.distanceTo(STAGE_PATH[i - 1])]),
-  [],
-)
 const STATION_IDS = Object.keys(STATIONS) as StationId[]
 
-/** 通路の上の、始点から d(m)の位置 */
-function pointOnPath(d: number, out: THREE.Vector3) {
-  for (let i = 1; i < STAGE_PATH.length; i++) {
-    if (d <= PATH_LENGTHS[i] || i === STAGE_PATH.length - 1) {
-      const span = PATH_LENGTHS[i] - PATH_LENGTHS[i - 1]
-      const k = span > 0 ? THREE.MathUtils.clamp((d - PATH_LENGTHS[i - 1]) / span, 0, 1) : 0
-      return out.lerpVectors(STAGE_PATH[i - 1], STAGE_PATH[i], k)
-    }
-  }
-  return out.copy(STAGE_PATH[0])
-}
-
-function stationDistance(id: StationId) {
-  return PATH_LENGTHS[STATION_IDS.indexOf(id) + 1]
+/** 立ち位置の、円周上の角度(rad、入口が 0) */
+function stationAngle(id: StationId) {
+  return (STATION_IDS.indexOf(id) + 1) * RING_STEP
 }
 
 type ProductPhase = "toShelf" | "receive" | "turnBack" | "present" | "rest"
@@ -273,8 +252,8 @@ export class Director {
   private readonly warp: AvatarWarp
   private readonly burst = new WarpBurst()
   private warpAmount = 0
-  /** アバターがいる位置の、通路に沿った距離(m) */
-  private pathAt = 0
+  /** アバター(ワープ中は光の粒)がいる位置の、円周上の角度(rad)。一周を超えても丸めない */
+  private ringAt = 0
   private readonly swoopFrom = createPose()
   private readonly swoopTo = createPose()
   private readonly tmp = new THREE.Vector3()
@@ -301,7 +280,7 @@ export class Director {
       this.phase = { kind: "lift", id: active, t: 0 }
       this.curtainAttached = true
       this.placeAt(STATIONS[active].position, 0)
-      this.pathAt = stationDistance(active)
+      this.ringAt = stationAngle(active)
       this.stationPose(active, this.ctx.rig.goal, STATIONS[active].position)
       this.faceCamera(true)
       this.ctx.rig.snap()
@@ -313,7 +292,7 @@ export class Director {
       const id = active ?? "hero"
       this.phase = { kind: "station", id, t: 0 }
       this.placeAt(STATIONS[id].position, 0)
-      this.pathAt = stationDistance(id)
+      this.ringAt = stationAngle(id)
       this.arrive(id)
       this.stationPose(id, this.ctx.rig.goal, STATIONS[id].position)
       this.faceCamera(true)
@@ -337,7 +316,7 @@ export class Director {
     this.releaseCurtain()
     const id = this.activeStation() ?? "hero"
     this.placeAt(STATIONS[id].position, this.yaw)
-    this.pathAt = stationDistance(id)
+    this.ringAt = stationAngle(id)
     this.phase = { kind: "station", id, t: 0 }
     this.arrive(id)
     this.stationPose(id, this.ctx.rig.goal, STATIONS[id].position)
@@ -567,7 +546,7 @@ export class Director {
     this.leaveKeyboard()
     this.endWarp()
     this.placeAt(STATIONS[to].position, this.yaw)
-    this.pathAt = stationDistance(to)
+    this.ringAt = stationAngle(to)
     this.phase = { kind: "station", id: to, t: 0 }
     this.panels?.returnAll()
     this.productIndex = -1
@@ -596,8 +575,8 @@ export class Director {
     }
     if (phase.kind === "travel" && phase.stage === "fly") {
       phase.to = to
-      phase.d0 = this.pathAt
-      phase.d1 = stationDistance(to)
+      phase.d0 = this.ringAt
+      phase.d1 = this.ringAt + shortestAngle(stationAngle(to) - this.ringAt)
       phase.flySec = this.flyDuration(phase.d0, phase.d1)
       phase.t = WARP_HOLD_SEC
       phase.swoopT = 0
@@ -619,7 +598,7 @@ export class Director {
   }
 
   private flyDuration(d0: number, d1: number) {
-    return THREE.MathUtils.clamp(Math.abs(d1 - d0) / WARP_FLY_SPEED, WARP_FLY_MIN_SEC, WARP_FLY_MAX_SEC)
+    return THREE.MathUtils.clamp((Math.abs(d1 - d0) * RING_RADIUS) / WARP_FLY_SPEED, WARP_FLY_MIN_SEC, WARP_FLY_MAX_SEC)
   }
 
   private updateTravel(delta: number, elapsed: number) {
@@ -636,8 +615,9 @@ export class Director {
       if (k >= 1) {
         travel.stage = "fly"
         travel.t = 0
-        travel.d0 = this.pathAt
-        travel.d1 = stationDistance(travel.to)
+        travel.d0 = this.ringAt
+        // 円周を近い向きに回る(Hero → Outro は入口を通る)
+        travel.d1 = this.ringAt + shortestAngle(stationAngle(travel.to) - this.ringAt)
         travel.flySec = travel.intro ? INTRO_FLY_SEC : this.flyDuration(travel.d0, travel.d1)
         copyPose(this.swoopFrom, rig.current)
         // 回り込みは決めた曲線どおりに動かす(追従の遅れを挟むと、速さと山の位置が崩れる)
@@ -654,8 +634,8 @@ export class Director {
     travel.swoopT += delta
     const flyK = Math.min((travel.stage === "fly" ? travel.t - WARP_HOLD_SEC : travel.flySec) / travel.flySec, 1)
     if (travel.stage === "fly") {
-      this.pathAt = THREE.MathUtils.lerp(travel.d0, travel.d1, smooth(flyK))
-      pointOnPath(this.pathAt, this.focus)
+      this.ringAt = THREE.MathUtils.lerp(travel.d0, travel.d1, smooth(flyK))
+      ringPoint(this.ringAt, this.focus)
     }
     this.swoop(travel)
 
@@ -784,8 +764,11 @@ export class Director {
     if (id === "products") {
       void avatar.ensureClips(PRODUCTS_CLIPS)
       if (!this.panels && this.ctx.inputs.productThumbnails.length > 0) {
-        const shelf = STATIONS.products.position.clone().add(SHELF_OFFSET)
-        this.panels = new ProductPanels(this.ctx.inputs.productThumbnails, shelf, 0)
+        this.panels = new ProductPanels(
+          this.ctx.inputs.productThumbnails,
+          SHELF_POSITION.clone(),
+          STATIONS.products.cameraYaw,
+        )
         this.ctx.scene.add(this.panels.group)
       }
     }

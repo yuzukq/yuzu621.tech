@@ -6,7 +6,7 @@ Blender 上で実行する(blender-mcp の execute、または
 
 座標: Blender は Z が上・-Y が奥。glTF(three.js)では Y が上・-Z が奥になる。
 - pad   立ち位置の台座。中心が原点、天面が高さ 0。溝で区画の光の輪(半径 1.15 / 1.55)を受ける
-- walk  通路の1m分。原点から three.js の +Z へ 1m。長さは使う側で伸ばす。溝で通路の光の線(±0.62)を受ける
+- ring  通路の輪。中心が原点、半径 RING_RADIUS の円周に沿う。溝で通路の光の線(±0.62)を受ける
 - frame ホログラムのウィンドウの枠。画面(幅 1、高さ 1/1.6)の外周に厚みを持たせる
 
 頂点カラー(COLOR_0)の R は光る部分の印(溝の底・枠の発光線)。色そのものはシェーダで付ける。
@@ -21,6 +21,8 @@ import bpy
 
 FLOOR_DEPTH = 0.13  # 下の床の深さ(m)。World の RELIEF_DEPTH と合わせる
 SEGMENTS = 96
+RING_RADIUS = 6.5  # 立ち位置が並ぶ円の半径(m)。src/components/stage/three/ring.ts と合わせる
+RING_SEGMENTS = 240
 
 # 台座の断面(半径, 高さ, 光るか)。中心から外へ
 PAD_PROFILE = [
@@ -93,16 +95,23 @@ def build_pad():
     return bm
 
 
-def build_walk():
+def build_ring():
     bm = bmesh.new()
-    rows = [[bm.verts.new((x, -y, z)) for x, z, _ in WALK_PROFILE] for y in (0.0, 1.0)]
+    rows = []
+    for i in range(RING_SEGMENTS):
+        a = 2 * math.pi * i / RING_SEGMENTS
+        rows.append(
+            [bm.verts.new(((RING_RADIUS + x) * math.cos(a), (RING_RADIUS + x) * math.sin(a), z)) for x, z, _ in WALK_PROFILE]
+        )
     glow = set()
-    for k in range(len(WALK_PROFILE) - 1):
-        face = bm.faces.new((rows[0][k], rows[0][k + 1], rows[1][k + 1], rows[1][k]))
-        if WALK_PROFILE[k][2] and WALK_PROFILE[k + 1][2]:
-            glow.add(face)
+    for i in range(RING_SEGMENTS):
+        r0, r1 = rows[i], rows[(i + 1) % RING_SEGMENTS]
+        for k in range(len(WALK_PROFILE) - 1):
+            face = bm.faces.new((r0[k], r0[k + 1], r1[k + 1], r1[k]))
+            if WALK_PROFILE[k][2] and WALK_PROFILE[k + 1][2]:
+                glow.add(face)
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
-    # 断面が上に開いているため、法線は上(+Z)を向くようにそろえる
+    # 断面が上に開いているため、法線は上(+Z)・外側を向くようにそろえる
     for face in bm.faces:
         if face.normal.z < -0.01:
             face.normal_flip()
@@ -173,7 +182,7 @@ def main(out_path):
         bpy.context.window.scene = scene
     made = []
     try:
-        for name, build in (("pad", build_pad), ("walk", build_walk), ("frame", build_frame)):
+        for name, build in (("pad", build_pad), ("ring", build_ring), ("frame", build_frame)):
             mesh = bpy.data.meshes.new(name)
             bm = build()
             bm.to_mesh(mesh)

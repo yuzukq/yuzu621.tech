@@ -56,7 +56,7 @@ export async function createStage({
 
   const world = new World({
     districts: STAGE_DISTRICTS,
-    corridor: STAGE_PATH,
+    stops: STAGE_PATH,
     avoidCameras: CAMERA_SPOTS,
     avoidProps: STAGE_PROPS,
     still: mode === "still",

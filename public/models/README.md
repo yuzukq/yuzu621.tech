@@ -68,7 +68,7 @@ Corne V4 + 自作ケース(Fusion 設計 `CorneV4_Case_Tilt6_Tent18_ThumbBare`)�
 
 実行時は `MeshoptDecoder` の登録が必要です。
 
-## world.glb(3D空間の台座・通路・ウィンドウの枠)
+## world.glb(3D空間の台座・通路の輪・ウィンドウの枠)
 
 `assets/world/build_world.py` を Blender で実行して作ります(開いているシーンには触らず、作業用の
 シーンで作って書き出した後に消します)。
@@ -79,6 +79,6 @@ Corne V4 + 自作ケース(Fusion 設計 `CorneV4_Case_Tilt6_Tent18_ThumbBare`)�
    ```bash
    npx --yes gltfpack -i /tmp/world-raw.glb -o public/models/world.glb -cc -kn -km -vpf
    ```
-   `-kn` でメッシュ名(`pad` / `walk` / `frame`)を残す。コードは名前で探す。
+   `-kn` でメッシュ名(`pad` / `ring` / `frame`)を残す。コードは名前で探す。
 
 頂点カラー(COLOR_0)の R は光る部分の印です。実行時は `MeshoptDecoder` の登録が必要です。
