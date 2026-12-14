@@ -190,6 +190,15 @@ function stationAngle(id: StationId) {
   return (STATION_IDS.indexOf(id) + 1) * RING_STEP
 }
 
+/**
+ * 円周上の角度 from から立ち位置 to まで回る角度。近い向きに回り(Hero → Outro は入口を通る)、
+ * ちょうど反対側の時はセクションの順に進む向きにする
+ */
+function ringTurn(from: number, to: StationId) {
+  const turn = shortestAngle(stationAngle(to) - from)
+  return Math.abs(turn) > Math.PI - 1e-6 ? Math.PI : turn
+}
+
 type ProductPhase = "toShelf" | "receive" | "turnBack" | "present" | "rest"
 
 export interface DirectorContext {
@@ -576,7 +585,7 @@ export class Director {
     if (phase.kind === "travel" && phase.stage === "fly") {
       phase.to = to
       phase.d0 = this.ringAt
-      phase.d1 = this.ringAt + shortestAngle(stationAngle(to) - this.ringAt)
+      phase.d1 = this.ringAt + ringTurn(this.ringAt, to)
       phase.flySec = this.flyDuration(phase.d0, phase.d1)
       phase.t = WARP_HOLD_SEC
       phase.swoopT = 0
@@ -616,8 +625,7 @@ export class Director {
         travel.stage = "fly"
         travel.t = 0
         travel.d0 = this.ringAt
-        // 円周を近い向きに回る(Hero → Outro は入口を通る)
-        travel.d1 = this.ringAt + shortestAngle(stationAngle(travel.to) - this.ringAt)
+        travel.d1 = this.ringAt + ringTurn(this.ringAt, travel.to)
         travel.flySec = travel.intro ? INTRO_FLY_SEC : this.flyDuration(travel.d0, travel.d1)
         copyPose(this.swoopFrom, rig.current)
         // 回り込みは決めた曲線どおりに動かす(追従の遅れを挟むと、速さと山の位置が崩れる)
@@ -676,6 +684,11 @@ export class Director {
     this.stationPose(travel.to, this.swoopTo, STATIONS[travel.to].position)
     const k = Math.min(travel.swoopT / (travel.flySec + SWOOP_TAIL_SEC), 1)
     blendPose(goal, this.swoopFrom, this.swoopTo, smooth(k))
+    // カメラは光の粒と同じ向きに円の中心のまわりを回す(blendPose の近い向きに任せると、
+    // ちょうど反対側へ飛ぶ時に逆へ回ることがある)
+    const ringTurned = travel.d1 - travel.d0
+    const yawTurn = -ringTurned + shortestAngle(this.swoopTo.yaw - this.swoopFrom.yaw + ringTurned)
+    goal.yaw = this.swoopFrom.yaw + yawTurn * smooth(k)
     const arc = Math.sin(Math.PI * k)
     const side = travel.d1 >= travel.d0 ? 1 : -1
     goal.pitch -= SWOOP_PITCH * arc
