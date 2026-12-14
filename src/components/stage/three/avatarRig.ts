@@ -222,6 +222,20 @@ export class AvatarRig {
     return true
   }
 
+  /** 笑顔の強さ(0〜1)。普段は 0.6 */
+  setSmile(weight: number) {
+    this.vrm.expressionManager?.setValue(VRMExpressionPresetName.Happy, weight)
+  }
+
+  /**
+   * 揺れもの(髪・服)を、今の姿勢で止まっている状態に戻す。立ち位置を一瞬で移した直後に呼ぶ。
+   * 呼ばないと、前の位置に残った揺れの先端へ引っ張られて前髪が大きく乱れる
+   */
+  settleSprings() {
+    this.root.updateMatrixWorld(true)
+    this.vrm.springBoneManager?.reset()
+  }
+
   setTimeScale(name: ClipName, timeScale: number) {
     const slot = this.slots.get(name)
     if (slot) slot.action.timeScale = timeScale

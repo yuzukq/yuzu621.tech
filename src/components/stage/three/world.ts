@@ -416,11 +416,13 @@ export class World {
     this.panels?.setColor(palette.glow)
   }
 
-  update(elapsed: number, delta: number, avatarPosition: THREE.Vector3, camera: THREE.Camera) {
+  /** presence: アバターが見えている度合い(ワープで消えている間は足元の影も消す) */
+  update(elapsed: number, delta: number, avatarPosition: THREE.Vector3, camera: THREE.Camera, presence = 1) {
     this.time.value = elapsed
     ;(this.floorMaterial.uniforms.uFocus.value as THREE.Vector3).copy(avatarPosition)
     this.shadow.position.x = avatarPosition.x
     this.shadow.position.z = avatarPosition.z
+    ;(this.shadow.material as THREE.MeshBasicMaterial).opacity = presence
     this.backdrop.position.copy(camera.position)
     this.districts.forEach((district, i) => {
       const d = Math.hypot(district.position.x - avatarPosition.x, district.position.z - avatarPosition.z)

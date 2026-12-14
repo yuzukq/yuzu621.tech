@@ -124,6 +124,7 @@ export async function createStage({
       },
       scene,
       renderer,
+      still: mode === "still",
     },
     // 読込中にスクロール等で幕が自分から上がっていたら、イントロは演じない
     mode === "live" && curtain?.isWaiting() ? intro : "none",
@@ -142,6 +143,7 @@ export async function createStage({
     const palette = readPalette()
     world.setPalette(palette)
     director.setAccent(palette.accent, palette.accent2)
+    director.setWarpColors(palette.glow, palette.glow.clone().lerp(palette.ink, 0.65))
   }
   applyPalette()
   const themeObserver = new MutationObserver(applyPalette)
@@ -167,12 +169,14 @@ export async function createStage({
       rig.apply()
       avatar.vrm.update(0)
     }
-    if (world.observe(elapsed, avatar.root.position)) publishBoot()
+    if (world.observe(elapsed, director.focus)) publishBoot()
+    const warp = director.warpStage ?? ""
+    if (canvas.dataset.warp !== warp) canvas.dataset.warp = warp
     // 隠している間(スロットの無いセクション)も演出の進行は止めない。次のセクションの
     // 判定と移動はここで行うため
     if (!visible && delta > 0) return
-    world.update(mode === "live" ? elapsed : 0, delta, avatar.root.position, rig.camera)
-    const light = world.lightLevel(avatar.root.position)
+    world.update(mode === "live" ? elapsed : 0, delta, director.focus, rig.camera, director.presence)
+    const light = world.lightLevel(director.focus)
     ambient.intensity = AMBIENT_INTENSITY * light
     key.intensity = KEY_INTENSITY * light
     if (render) renderer.render(scene, rig.camera)

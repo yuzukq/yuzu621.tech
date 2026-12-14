@@ -2,10 +2,19 @@ import * as THREE from "three"
 import { KEYBOARD_CLIPS, OUTRO_CLIPS, PRODUCTS_CLIPS, TECH_STACK_CLIPS } from "@/components/vrm/vrmAssets"
 import type { CurtainBridge, IntroKind, StageInputs, StationId } from "../types"
 import type { AvatarRig } from "./avatarRig"
-import { CameraRig, STAGE_FOV, distanceForFraming, shortestAngle, type CameraPose } from "./cameraRig"
+import {
+  CameraRig,
+  STAGE_FOV,
+  copyPose,
+  createPose,
+  distanceForFraming,
+  shortestAngle,
+  type CameraPose,
+} from "./cameraRig"
 import { whenIdleAfter } from "./idle"
 import type { HeldHands, KeyboardShowcase } from "./keyboardShowcase"
 import { ProductPanels, type PanelTargets } from "./productPanels"
+import { AvatarWarp, WarpBurst } from "./warp"
 
 type Framing = "full" | "knees" | "thigh" | "waist"
 
@@ -102,14 +111,23 @@ export const STAGE_PROPS = [
 
 // 幕を支える両手・振る手が横に張り出す幅(m、余白込み)
 const INTRO_HAND_SPAN = 0.68
-const WALK_SPEED = 0.95 // m/s。walk.vrma の歩幅とテンポに合わせた値
-// 幕が上がった後、Hero の立ち位置へ向かう歩き。見ている人は文字が出るのを待っているので、
-// 普段より少し急がせる(歩幅のテンポも同じ比率で上げ、足が滑らないようにする)
-const INTRO_WALK_SPEED = 1.3
-// 移動中もコンテンツは表示されている。歩き終わるのを待たせるとセクションが見づらくなる
-const MAX_TRAVEL_SEC = 1.3
-// 歩幅に合わせて足を速めるが、これ以上はバタバタして見えるので多少の滑りを許す
-const MAX_WALK_TIME_SCALE = 2
+// ワープの段ごとの長さ。移動中もコンテンツは表示されているので、全体で1.7秒以内に収める
+const WARP_OUT_SEC = 0.36
+const WARP_IN_SEC = 0.56
+// 光の粒が通路を走る速さ(m/s)と、その時間の下限・上限(近い区画でも一瞬で終わらせない)
+const WARP_FLY_SPEED = 11
+const WARP_FLY_MIN_SEC = 0.45
+const WARP_FLY_MAX_SEC = 0.75
+// 幕の後の最初のワープ。寄りの構図から Hero の構図まで大きく動くので、少し長くとる
+const INTRO_FLY_SEC = 1.0
+// カメラは光の粒より少し遅れて着く(現れ始めた姿を、回り込みの終わりで捉える)
+const SWOOP_TAIL_SEC = 0.3
+// 移動の途中で、カメラを下げて見上げる(煽る)量と、引く・回り込む量
+const SWOOP_PITCH = 0.26 // rad
+const SWOOP_DISTANCE = 0.7 // m
+const SWOOP_YAW = 0.24 // rad
+// 移動の途中で、注視点を光の粒へ寄せる強さ(山の付近では粒をそのまま追う)
+const SWOOP_FOLLOW = 1.8
 const TURN_RATE = 7 // 1/s
 const PULSE_TIME_SCALE = 3 // present-card.vrma(2.7秒)をテンポよく見せる
 const PANEL_DOCK_DEPTH = 1.3 // m
@@ -146,11 +164,50 @@ function smooth(t: number) {
   return x * x * (3 - 2 * x)
 }
 
+interface Travel {
+  kind: "travel"
+  to: StationId
+  stage: "out" | "fly" | "in"
+  /** 今の段に入ってからの秒数 */
+  t: number
+  /** 消え始めた時点の消え具合(現れる途中で次へ移る時は 0 より大きい) */
+  from: number
+  /** 光の粒が走る、通路に沿った距離(m)の始点と終点 */
+  d0: number
+  d1: number
+  flySec: number
+  /** 回り込みを始めてからの秒数 */
+  swoopT: number
+  intro: boolean
+}
+
 type Phase =
   | { kind: "intro"; t: number; fired: Set<string> }
   | { kind: "lift"; id: StationId; t: number }
-  | { kind: "travel"; to: StationId; speed: number }
+  | Travel
   | { kind: "station"; id: StationId; t: number }
+
+const PATH_LENGTHS = STAGE_PATH.reduce<number[]>(
+  (acc, p, i) => (i === 0 ? [0] : [...acc, acc[i - 1] + p.distanceTo(STAGE_PATH[i - 1])]),
+  [],
+)
+const STATION_IDS = Object.keys(STATIONS) as StationId[]
+
+/** 通路の上の、始点から d(m)の位置 */
+function pointOnPath(d: number, out: THREE.Vector3) {
+  for (let i = 1; i < STAGE_PATH.length; i++) {
+    if (d <= PATH_LENGTHS[i] || i === STAGE_PATH.length - 1) {
+      const span = PATH_LENGTHS[i] - PATH_LENGTHS[i - 1]
+      const k = span > 0 ? THREE.MathUtils.clamp((d - PATH_LENGTHS[i - 1]) / span, 0, 1) : 0
+      return out.lerpVectors(STAGE_PATH[i - 1], STAGE_PATH[i], k)
+    }
+  }
+  return out.copy(STAGE_PATH[0])
+}
+
+function stationDistance(id: StationId) {
+  return PATH_LENGTHS[STATION_IDS.indexOf(id) + 1]
+}
 
 type ProductPhase = "toShelf" | "receive" | "turnBack" | "present" | "rest"
 
@@ -164,6 +221,8 @@ export interface DirectorContext {
   onIntroDone: () => void
   scene: THREE.Scene
   renderer: THREE.WebGLRenderer
+  /** reduced-motion。移動の演出をせず、その場へ立たせる */
+  still: boolean
 }
 
 export class Director {
@@ -205,6 +264,17 @@ export class Director {
   private curtainAttached = false
   /** 裾の最も高い位置(px)。手が下がり始めたら手放す */
   private highestHem = Infinity
+  /** 世界の明かりを点けていく位置。普段はアバターの足元、ワープ中は通路を走る光の粒 */
+  readonly focus = new THREE.Vector3()
+  /** アバターが見えている度合い(足元の影に使う) */
+  presence = 1
+  private readonly warp: AvatarWarp
+  private readonly burst = new WarpBurst()
+  private warpAmount = 0
+  /** アバターがいる位置の、通路に沿った距離(m) */
+  private pathAt = 0
+  private readonly swoopFrom = createPose()
+  private readonly swoopTo = createPose()
   private readonly tmp = new THREE.Vector3()
   private readonly tmp2 = new THREE.Vector2()
   private readonly yAxis = new THREE.Vector3(0, 1, 0)
@@ -214,6 +284,9 @@ export class Director {
     intro: IntroKind,
   ) {
     this.lastTechToken = ctx.inputs.techToken.current
+    this.warp = new AvatarWarp(ctx.avatar.vrm.scene, ctx.avatar.metrics.headTop + 0.05)
+    this.burst.setCenter(ctx.avatar.metrics.chest - 0.15)
+    ctx.scene.add(this.burst.group)
     const active = this.activeStation()
     if (intro === "full") {
       this.phase = { kind: "intro", t: 0, fired: new Set() }
@@ -226,6 +299,7 @@ export class Director {
       this.phase = { kind: "lift", id: active, t: 0 }
       this.curtainAttached = true
       this.placeAt(STATIONS[active].position, 0)
+      this.pathAt = stationDistance(active)
       this.stationPose(active, this.ctx.rig.goal, STATIONS[active].position)
       this.faceCamera(true)
       this.ctx.rig.snap()
@@ -237,6 +311,7 @@ export class Director {
       const id = active ?? "hero"
       this.phase = { kind: "station", id, t: 0 }
       this.placeAt(STATIONS[id].position, 0)
+      this.pathAt = stationDistance(id)
       this.arrive(id)
       this.stationPose(id, this.ctx.rig.goal, STATIONS[id].position)
       this.faceCamera(true)
@@ -251,10 +326,16 @@ export class Director {
   }
 
   skipIntro() {
+    if (this.phase.kind === "travel" && this.phase.intro) {
+      this.teleport(this.activeStation() ?? this.phase.to)
+      this.finishIntro()
+      return
+    }
     if (this.phase.kind !== "intro" && this.phase.kind !== "lift") return
     this.releaseCurtain()
     const id = this.activeStation() ?? "hero"
     this.placeAt(STATIONS[id].position, this.yaw)
+    this.pathAt = stationDistance(id)
     this.phase = { kind: "station", id, t: 0 }
     this.arrive(id)
     this.stationPose(id, this.ctx.rig.goal, STATIONS[id].position)
@@ -264,15 +345,21 @@ export class Director {
     this.finishIntro()
   }
 
+  /** E2E 用: ワープのどの段にいるか */
+  get warpStage(): Travel["stage"] | null {
+    return this.phase.kind === "travel" ? this.phase.stage : null
+  }
+
   update(delta: number, elapsed: number) {
     const { avatar } = this.ctx
+    this.focus.copy(avatar.root.position)
 
     if (this.phase.kind === "intro") {
       this.updateIntro(delta)
     } else if (this.phase.kind === "lift") {
       this.updateLift(delta)
     } else {
-      this.updateStations(delta)
+      this.updateStations(delta, elapsed)
     }
 
     this.yaw += shortestAngle(this.targetYaw - this.yaw) * (1 - Math.exp(-TURN_RATE * delta))
@@ -349,15 +436,8 @@ export class Director {
     const lift = avatar.duration("curtain-lift") || 2.4
     const greet = avatar.duration("greet-near") || 2.6
     const greetStart = lift - 0.35
-    const turnStart = greetStart + greet - 0.3
-    const turnSec = 0.9
-    const walkStart = turnStart + turnSec * 0.6
-    const walkDistance = INTRO_START.distanceTo(STATIONS.hero.position)
-    const walkSec = walkDistance / INTRO_WALK_SPEED
-    const turnBackStart = walkStart + walkSec
-    const poseStart = turnBackStart + 0.7
-    const revealAt = poseStart + 0.9
-    const endAt = poseStart + 2.4
+    const smileAt = greetStart + greet * 0.55
+    const warpAt = greetStart + greet - 0.2
 
     if (this.curtainAttached) this.trackCurtain(t > lift + 0.3, 1, t > HEM_WATCH_AFTER_SEC)
 
@@ -367,51 +447,10 @@ export class Director {
       rig.goal.distance = this.closeUpDistance(1.15 - 0.15 * k)
     }
 
-    if (t >= turnStart) {
-      once("turn", () => {
-        avatar.play("walk", { fade: 0.3, timeScale: 0.8 })
-        this.targetYaw = Math.PI
-        rig.followRate = 2.2
-      })
-      const k = smooth((t - turnStart) / 1.4)
-      rig.goal.distance = this.closeUpDistance(1.0 + 1.3 * k)
-      rig.goal.target.y = THREE.MathUtils.lerp(avatar.metrics.eye - 0.12, avatar.metrics.chest, k)
-    }
+    // 手を振り終わるところで、にっこり笑ってから消える
+    if (t >= smileAt) avatar.setSmile(0.6 + 0.4 * smooth((t - smileAt) / 0.4))
 
-    if (t >= walkStart && t < turnBackStart) {
-      once("walk", () => avatar.setTimeScale("walk", INTRO_WALK_SPEED / WALK_SPEED))
-      const k = (t - walkStart) / walkSec
-      avatar.root.position.lerpVectors(INTRO_START, STATIONS.hero.position, k)
-      // カメラごと追うと、奥へ遠ざかっていく様子が見えなくなる
-      rig.goal.target.x = avatar.root.position.x
-      rig.goal.target.z = avatar.root.position.z
-      rig.goal.distance = this.closeUpDistance(2.3) + walkDistance * k
-    }
-
-    if (t >= turnBackStart) {
-      once("turnBack", () => {
-        avatar.root.position.copy(STATIONS.hero.position)
-        this.targetYaw = Math.PI * 2
-        avatar.setTimeScale("walk", 0.7)
-      })
-    }
-
-    if (t >= poseStart) {
-      once("pose", () => {
-        avatar.play("v-sign", { fade: 0.3, once: true })
-        rig.followRate = 1.6
-        this.stationPose("hero", rig.goal, STATIONS.hero.position)
-        this.yaw = this.yaw % (Math.PI * 2)
-        this.faceCamera(false)
-      })
-    }
-
-    if (t >= revealAt) once("reveal", () => this.finishIntro())
-
-    if (t >= endAt) {
-      rig.followRate = 4
-      this.phase = { kind: "station", id: "hero", t: 2 }
-    }
+    if (t >= warpAt) this.beginTravel("hero", true)
   }
 
   /** 幕の裾を、持ち上げている手の位置に合わせる */
@@ -484,35 +523,22 @@ export class Director {
     return null
   }
 
-  private updateStations(delta: number) {
-    const phase = this.phase as Extract<Phase, { kind: "travel" | "station" }>
+  private updateStations(delta: number, elapsed: number) {
     const { avatar, rig } = this.ctx
     const active = this.activeStation()
     this.ctx.setVisible(active !== null)
 
-    const current = phase.kind === "travel" ? phase.to : phase.id
+    const current = this.phase.kind === "travel" ? this.phase.to : (this.phase as { id: StationId }).id
     if (active && active !== current) {
-      if (this.hidden) this.teleport(active)
-      else this.startTravel(active)
+      if (this.hidden || this.ctx.still) this.teleport(active)
+      else this.beginTravel(active, false)
     }
     this.hidden = active === null
 
     if (this.phase.kind === "travel") {
-      const travel = this.phase
-      const dest = STATIONS[travel.to].position
-      const pos = avatar.root.position
-      const remaining = this.tmp.copy(dest).sub(pos).setY(0)
-      const dist = remaining.length()
-      const step = travel.speed * delta
-      if (dist <= step || active === null) {
-        pos.copy(dest)
-        this.phase = { kind: "station", id: travel.to, t: 0 }
-        this.arrive(travel.to)
-      } else {
-        pos.addScaledVector(remaining.normalize(), step)
-        this.targetYaw = Math.atan2(remaining.x, remaining.z)
-      }
-      this.stationPose(travel.to, rig.goal, pos)
+      // 舞台を隠したら、見えないところで演出を続けずにその場へ着かせる
+      if (active === null && !this.phase.intro) this.teleport(this.phase.to)
+      else this.updateTravel(delta, elapsed)
       return
     }
 
@@ -534,33 +560,158 @@ export class Director {
     if (station.id === "keyboard") this.updateKeyboard(delta)
   }
 
-  /** 誰も見ていない間に移動した場合は、歩かせずにその場へ立たせる */
+  /** 誰も見ていない間に移動した場合は、演出をせずにその場へ立たせる */
   private teleport(to: StationId) {
     this.leaveKeyboard()
+    this.endWarp()
     this.placeAt(STATIONS[to].position, this.yaw)
+    this.pathAt = stationDistance(to)
     this.phase = { kind: "station", id: to, t: 0 }
     this.panels?.returnAll()
     this.productIndex = -1
     this.arrive(to)
     this.stationPose(to, this.ctx.rig.goal, STATIONS[to].position)
     this.faceCamera(true)
+    this.ctx.avatar.settleSprings()
     this.ctx.rig.snap()
   }
 
-  private startTravel(to: StationId) {
-    const { avatar } = this.ctx
-    const dist = avatar.root.position.distanceTo(STATIONS[to].position)
-    const speed = Math.max(WALK_SPEED, dist / MAX_TRAVEL_SEC)
+  /**
+   * ワープで to へ移る。消える途中・走っている途中で行き先が変わった時は、消え直さずに
+   * 行き先だけを差し替える
+   */
+  private beginTravel(to: StationId, intro: boolean) {
     this.leaveKeyboard()
-    this.phase = { kind: "travel", to, speed }
-    avatar.play("walk", {
-      fade: 0.25,
-      timeScale: Math.min(speed / WALK_SPEED, MAX_WALK_TIME_SCALE),
-    })
     this.panels?.returnAll()
     this.productPhase = "rest"
     this.productIndex = -1
     this.preload(to)
+
+    const phase = this.phase
+    if (phase.kind === "travel" && phase.stage === "out") {
+      phase.to = to
+      return
+    }
+    if (phase.kind === "travel" && phase.stage === "fly") {
+      phase.to = to
+      phase.d0 = this.pathAt
+      phase.d1 = stationDistance(to)
+      phase.flySec = this.flyDuration(phase.d0, phase.d1)
+      phase.t = 0
+      phase.swoopT = 0
+      copyPose(this.swoopFrom, this.ctx.rig.current)
+      return
+    }
+    this.phase = {
+      kind: "travel",
+      to,
+      stage: "out",
+      t: 0,
+      from: this.warpAmount,
+      d0: 0,
+      d1: 0,
+      flySec: 0,
+      swoopT: 0,
+      intro,
+    }
+  }
+
+  private flyDuration(d0: number, d1: number) {
+    return THREE.MathUtils.clamp(Math.abs(d1 - d0) / WARP_FLY_SPEED, WARP_FLY_MIN_SEC, WARP_FLY_MAX_SEC)
+  }
+
+  private updateTravel(delta: number, elapsed: number) {
+    const travel = this.phase as Travel
+    const { avatar, rig } = this.ctx
+    const root = avatar.root.position
+    const dest = STATIONS[travel.to].position
+    travel.t += delta
+
+    if (travel.stage === "out") {
+      const k = Math.min(travel.t / WARP_OUT_SEC, 1)
+      this.setWarp(travel.from + (1 - travel.from) * smooth(k), false)
+      this.burst.vanish(k, root, elapsed)
+      if (k >= 1) {
+        travel.stage = "fly"
+        travel.t = 0
+        travel.d0 = this.pathAt
+        travel.d1 = stationDistance(travel.to)
+        travel.flySec = travel.intro ? INTRO_FLY_SEC : this.flyDuration(travel.d0, travel.d1)
+        copyPose(this.swoopFrom, rig.current)
+        // 回り込みは決めた曲線どおりに動かす(追従の遅れを挟むと、速さと山の位置が崩れる)
+        rig.followRate = 40
+        rig.targetRate = 40
+      }
+      return
+    }
+
+    travel.swoopT += delta
+    const flyK = Math.min(travel.t / travel.flySec, 1)
+    if (travel.stage === "fly") {
+      this.pathAt = THREE.MathUtils.lerp(travel.d0, travel.d1, smooth(flyK))
+      pointOnPath(this.pathAt, this.focus)
+    }
+    this.swoop(travel)
+
+    if (travel.stage === "fly") {
+      const k = flyK
+      this.burst.carry(this.focus, elapsed)
+      if (k >= 1) {
+        travel.stage = "in"
+        travel.t = 0
+        this.placeAt(dest, this.yaw)
+        this.faceCamera(true, this.swoopTo)
+        avatar.settleSprings()
+        if (travel.intro) {
+          avatar.play("v-sign", { fade: 0, once: true })
+          this.finishIntro()
+        } else {
+          this.arrive(travel.to)
+        }
+      }
+      return
+    }
+
+    const k = Math.min(travel.t / WARP_IN_SEC, 1)
+    this.setWarp(1 - smooth(k), true)
+    this.burst.appear(k, dest, elapsed)
+    if (k >= 1 && travel.swoopT >= travel.flySec + SWOOP_TAIL_SEC) {
+      this.endWarp()
+      avatar.setSmile(0.6)
+      rig.followRate = 4
+      rig.targetRate = 6
+      this.phase = { kind: "station", id: travel.to, t: travel.intro ? 0 : WARP_IN_SEC }
+    }
+  }
+
+  /** 元の構図から行き先の構図へ、途中でカメラを下げて見上げながら回り込む */
+  private swoop(travel: Travel) {
+    const goal = this.ctx.rig.goal
+    this.stationPose(travel.to, this.swoopTo, STATIONS[travel.to].position)
+    const k = Math.min(travel.swoopT / (travel.flySec + SWOOP_TAIL_SEC), 1)
+    blendPose(goal, this.swoopFrom, this.swoopTo, smooth(k))
+    const arc = Math.sin(Math.PI * k)
+    const side = travel.d1 >= travel.d0 ? 1 : -1
+    goal.pitch -= SWOOP_PITCH * arc
+    goal.distance += SWOOP_DISTANCE * arc
+    goal.yaw += SWOOP_YAW * arc * side
+    // 走っている光の粒をカメラで追う
+    if (travel.stage === "fly") {
+      this.tmp.copy(this.focus)
+      this.tmp.y += this.ctx.avatar.metrics.chest - 0.15
+      goal.target.lerp(this.tmp, Math.min(arc * SWOOP_FOLLOW, 1))
+    }
+  }
+
+  private setWarp(amount: number, appearing: boolean) {
+    this.warpAmount = amount
+    this.presence = 1 - amount
+    this.warp.set(amount, appearing, this.ctx.avatar.root.position.y - 0.02)
+  }
+
+  private endWarp() {
+    this.setWarp(0, true)
+    this.burst.hide()
   }
 
   private arrive(id: StationId) {
@@ -632,6 +783,11 @@ export class Director {
         this.ctx.scene.add(this.panels.group)
       }
     }
+  }
+
+  setWarpColors(glow: THREE.Color, hot: THREE.Color) {
+    this.warp.setColor(glow)
+    this.burst.setColors(glow, hot)
   }
 
   setAccent(color: THREE.Color, glow: THREE.Color) {
@@ -876,8 +1032,7 @@ export class Director {
   }
 
   /** カメラ(目標位置)の方を向く */
-  private faceCamera(immediate: boolean) {
-    const goal = this.ctx.rig.goal
+  private faceCamera(immediate: boolean, goal: CameraPose = this.ctx.rig.goal) {
     const pos = this.ctx.avatar.root.position
     const camX = goal.target.x + Math.sin(goal.yaw) * goal.distance
     const camZ = goal.target.z + Math.cos(goal.yaw) * goal.distance
@@ -888,6 +1043,8 @@ export class Director {
 
   dispose() {
     this.disposed = true
+    this.ctx.scene.remove(this.burst.group)
+    this.burst.dispose()
     this.panels?.dispose()
     this.keyboard?.dispose()
   }
