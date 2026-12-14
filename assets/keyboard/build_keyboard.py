@@ -67,7 +67,7 @@ def build_materials():
     return {
         "kb_shell": make_material("kb_shell", "#2fd0b6", 0.35, alpha=0.8),
         "kb_base": make_material("kb_base", "#eef0ee", 0.55),
-        "kb_plate": make_material("kb_plate", "#dff0f5", 0.6, alpha=0.4),
+        "kb_plate": make_material("kb_plate", "#17171b", 0.45),
         "kb_black": make_material("kb_black", "#141416", 0.55),
         "kb_red": make_material("kb_red", "#d4151f", 0.5),
         "kb_steel": make_material("kb_steel", "#a8acb2", 0.35, metal=1.0),

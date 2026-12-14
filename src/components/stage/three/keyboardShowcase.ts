@@ -2,23 +2,27 @@ import * as THREE from "three"
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js"
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js"
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js"
+import { createCaseMaterial, glowFromSkirt } from "./keyboardMaterials"
 import { PolyDissolve } from "./polyDissolve"
 
 export const KEYBOARD_MODEL_URL = "/models/keyboard.glb"
 
 // 実機のLEDの色(青色LED)。テーマの色ではなく、写真のキーボードに合わせた物理的な色
-const LED_COLOR = new THREE.Color().setRGB(0.18, 0.42, 1, THREE.SRGBColorSpace)
+const LED_COLOR = new THREE.Color().setRGB(0.12, 0.34, 1, THREE.SRGBColorSpace)
 // 消えているLEDの窓。GLB の色(青)のままだと、灯る前から青く見える
 const LED_OFF_COLOR = new THREE.Color().setRGB(0.1, 0.11, 0.13, THREE.SRGBColorSpace)
-const LED_GLOW_SIZE = 0.05 // m。キャップの間の隙間からはみ出して見える程度(1u = 19.05mm)
-// 隙間から見える部分はわずかなので、加算の光は1を超える明るさで描く
-const LED_GLOW_GAIN = 2.2
+// 隣のキーの下まで、じんわりとにじむ広さ(1u = 19.05mm)
+const LED_GLOW_SIZE = 0.075 // m
+// 隙間から見える部分はわずかなので、加算の光は1を超える明るさで描く。広げた分だけ抑える
+const LED_GLOW_GAIN = 1.2
 // スイッチの原点(PCB面)から、プレートに載ったハウジングのつばの上まで。プレートより下に敷くと
 // プレートに隠れて見えない
 const LED_ABOVE_SWITCH_ORIGIN = 0.006 // m
 const LED_RISE_SEC = 0.22
 // 写真の白い透過キャップは下から青く透ける。色の付いたキャップは透けにくい
-const CAP_GLOW = { white: 0.32, red: 0.12, black: 0.08 } as const
+const CAP_GLOW = { white: 0.36, red: 0.05, black: 0.04 } as const
+// LEDの光がケースの樹脂に回り込んで、縁がうっすら青く透ける強さ
+const CASE_GLOW = 0.18
 const MATERIALIZE_SEC = 1.3
 // GLB の組み立てアニメーション(8秒)を再生する速さ。GLB を作り直さずに尺を詰める
 const ASSEMBLE_SPEED = 1.1
@@ -111,7 +115,8 @@ function createGlowTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext("2d")!
   const gradient = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2)
   gradient.addColorStop(0, "rgba(255,255,255,1)")
-  gradient.addColorStop(0.35, "rgba(255,255,255,0.55)")
+  gradient.addColorStop(0.2, "rgba(255,255,255,0.55)")
+  gradient.addColorStop(0.5, "rgba(255,255,255,0.16)")
   gradient.addColorStop(1, "rgba(255,255,255,0)")
   ctx.fillStyle = gradient
   ctx.fillRect(0, 0, size, size)
@@ -133,6 +138,7 @@ export class KeyboardShowcase {
   private dissolve: PolyDissolve | null = null
   private readonly halves: Half[] = []
   private readonly leds: Led[] = []
+  private caseMaterial: THREE.MeshPhysicalMaterial | null = null
   private readonly disposables: Array<{ dispose(): void }> = []
   private loading: Promise<void> | null = null
   private duration = 0
@@ -201,6 +207,14 @@ export class KeyboardShowcase {
       const mesh = obj as THREE.Mesh
       if (!mesh.isMesh) return
       mesh.frustumCulled = false
+      const source = mesh.material as THREE.MeshStandardMaterial
+      if (source.name === "kb_shell") {
+        if (!this.caseMaterial) {
+          this.caseMaterial = createCaseMaterial(source, LED_COLOR)
+          this.disposables.push(source)
+        }
+        mesh.material = this.caseMaterial
+      }
       for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
         const standard = material as THREE.MeshStandardMaterial
         if (!standard.isMeshStandardMaterial) continue
@@ -213,7 +227,8 @@ export class KeyboardShowcase {
           physical.depthWrite = false
         }
         standard.envMap = envMap
-        standard.envMapIntensity = 0.6
+        // 透明なケースは映り込みで樹脂の艶を見せる
+        standard.envMapIntensity = standard === this.caseMaterial ? 0.8 : 0.6
         materials.set(standard.name, standard)
       }
     })
@@ -420,7 +435,10 @@ export class KeyboardShowcase {
           if (mesh.isMesh && !cap) cap = mesh.material as THREE.MeshStandardMaterial
         })
         const keyExtras = key?.userData as KeyExtras | undefined
-        if (cap) (cap as THREE.MeshStandardMaterial).emissive.copy(LED_COLOR)
+        if (cap) {
+          ;(cap as THREE.MeshStandardMaterial).emissive.copy(LED_COLOR)
+          glowFromSkirt(cap)
+        }
         const lens = lenses.get(obj.name)
         this.leds.push({
           glow,
@@ -523,8 +541,10 @@ export class KeyboardShowcase {
     const fade = this.state === "dissolving" ? 1 - smooth(this.dissolveT) : 1 - smooth(this.materialize)
     // 写真のLEDのように、灯った後もごくわずかに明滅させて「通電している」感じを出す
     const breathe = 0.88 + Math.sin(elapsed * 1.7) * 0.06
+    let lit = 0
     for (const led of this.leds) {
       const on = this.state !== "assembling" ? 1 : smooth((this.time - led.seat) / LED_RISE_SEC)
+      lit += on
       led.glow.material.opacity = on * fade * breathe
       led.glow.visible = led.glow.material.opacity > 0.001
       if (led.cap) led.cap.emissiveIntensity = led.capGlow * on * breathe
@@ -532,6 +552,10 @@ export class KeyboardShowcase {
         led.lens.emissiveIntensity = led.lensIntensity * on
         led.lens.color.lerpColors(LED_OFF_COLOR, led.lensColor, on)
       }
+    }
+    if (this.caseMaterial) {
+      this.caseMaterial.emissive.copy(LED_COLOR)
+      this.caseMaterial.emissiveIntensity = (CASE_GLOW * fade * breathe * lit) / Math.max(this.leds.length, 1)
     }
   }
 
