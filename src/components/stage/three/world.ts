@@ -39,6 +39,10 @@ export interface WorldDistrict extends HoloDistrict {
 }
 
 const FLOOR_SIZE = 80
+// 台座と通路の天面(高さ 0)から、下の床までの深さ。assets/world/build_world.py の FLOOR_DEPTH と合わせる
+const RELIEF_DEPTH = 0.13 // m
+// 重なった台座・通路の天面が同じ高さでちらつかないよう、1つずつずらす量
+const RELIEF_STACK = 0.0015 // m
 const FLOOR_OPACITY = 0.75
 // シェーダの配列の大きさ(立ち位置の数・通路の区間の数)に合わせる
 const DISTRICTS = 5
@@ -68,13 +72,13 @@ const floorVertex = /* glsl */ `
   }
 `
 
-// 背景は透明のまま、線だけを描く。起動前の区画は待機色で薄く、起動した区画は中心から光が
-// 広がって明るく点いたままになる。通路はアバターが歩いたところから点く
-const floorFragment = /* glsl */ `
+// 床の模様。平らな床と、台座・通路の天面とで同じ模様を描く(どちらも世界の xz だけで決まる)。
+// 起動前の区画は待機色で薄く、起動した区画は中心から光が広がって明るく点いたままになる。
+// 通路はアバター(ワープ中は光の粒)が通ったところから点く
+const floorPattern = /* glsl */ `
   uniform vec3 uStandby;
   uniform vec3 uGlow;
   uniform vec3 uFocus;
-  uniform float uOpacity;
   uniform float uTime;
   uniform vec3 uStations[${DISTRICTS}];
   uniform float uBoot[${DISTRICTS}];
@@ -93,8 +97,8 @@ const floorFragment = /* glsl */ `
     return 1.0 - smoothstep(halfWidth, halfWidth + px * 1.5, abs(x));
   }
 
-  void main() {
-    vec2 p = vWorld.xz;
+  // x: 点いた明るさ、y: 待機色の明るさ、z: 起動した範囲の中か(0〜1。溝を光らせるのに使う)
+  vec3 floorLight(vec2 p) {
     float px = length(fwidth(p));
     float grid = max(gridLine(p, 0.5, 1.0) * 0.35, gridLine(p, 2.0, 1.4));
     float far = exp(-distance(p, uFocus.xz) * 0.09);
@@ -103,11 +107,12 @@ const floorFragment = /* glsl */ `
     float lit = 0.0;
     // 光の輪はアバターからの距離で薄めない
     float wave = 0.0;
+    float area = 0.0;
     float standby = grid * 0.07;
     for (int i = 0; i < ${DISTRICTS}; i++) {
       vec2 c = uStations[i].xz;
       float d = distance(p, c);
-      // 光の広がり(7.5m)より遠い画素は、この区画の影響を受けない。モバイルの負荷を抑えるため先に抜ける
+      // 光の広がりより遠い画素は、この区画の影響を受けない。モバイルの負荷を抑えるため先に抜ける
       if (d > 11.0) continue;
       float rings = 0.0;
       if (d > 1.0 && d < 1.7) {
@@ -121,6 +126,7 @@ const floorFragment = /* glsl */ `
       }
       float radius = 9.0 * (1.0 - exp(-age * 1.0));
       float inside = smoothstep(radius, radius - 2.0, d);
+      area = max(area, inside * exp(-d * 0.3));
       lit += grid * inside * exp(-d * 0.24) * 1.1;
       lit += rings * smoothstep(0.0, 0.6, age);
       // 起動の瞬間に広がっていく光の輪。立ち位置を撮る構図では床が画面の下端にしか映らないので、
@@ -142,17 +148,66 @@ const floorFragment = /* glsl */ `
       vec2 range = uLit[j];
       float on = smoothstep(range.x - 0.5, range.x, s) * (1.0 - smoothstep(range.y, range.y + 0.5, s));
       lit += shape * on;
+      area = max(area, on * 0.8);
       standby += shape * (1.0 - on) * 0.35 * breathe;
     }
 
     float focusRing = smoothstep(0.12, 0.0, abs(distance(p, uFocus.xz) - 1.1 - sin(uTime * 0.8) * 0.05)) * 0.3;
     lit += focusRing * exp(-distance(p, uFocus.xz) * 0.5);
 
-    float on = min(lit, 1.4) * far + min(wave, 1.0);
-    float off = standby * far;
-    float a = on + off;
-    vec3 col = (uGlow * on + uStandby * off) / max(a, 1e-4);
+    return vec3(min(lit, 1.4) * far + min(wave, 1.0), standby * far, area);
+  }
+`
+
+// 背景は透明のまま、線だけを描く
+const floorFragment = /* glsl */ `
+  uniform float uOpacity;
+  ${floorPattern}
+
+  void main() {
+    vec3 l = floorLight(vWorld.xz);
+    float a = l.x + l.y;
+    vec3 col = (uGlow * l.x + uStandby * l.y) / max(a, 1e-4);
     gl_FragColor = vec4(col, min(a, 1.0) * uOpacity);
+    #include <colorspace_fragment>
+  }
+`
+
+const reliefVertex = /* glsl */ `
+  attribute vec3 color;
+  varying vec3 vWorld;
+  varying vec3 vNormalW;
+  varying float vGroove;
+  void main() {
+    vec4 world = modelMatrix * instanceMatrix * vec4(position, 1.0);
+    vWorld = world.xyz;
+    vNormalW = normalize(mat3(modelMatrix * instanceMatrix) * normal);
+    vGroove = color.r;
+    gl_Position = projectionMatrix * viewMatrix * world;
+  }
+`
+
+// 台座と通路。暗い面に床と同じ模様を載せ、段の角(面取り)と溝を光らせて厚みを見せる
+const reliefFragment = /* glsl */ `
+  uniform vec3 uBody;
+  uniform vec3 uVoid;
+  ${floorPattern}
+  varying vec3 vNormalW;
+  varying float vGroove;
+
+  void main() {
+    vec3 l = floorLight(vWorld.xz);
+    vec3 n = normalize(vNormalW);
+    float up = max(n.y, 0.0);
+    // 天面は明るく、側面は暗く、斜めの面取りは光を拾う
+    float bevel = up * (1.0 - up) * 4.0;
+    vec3 col = uBody * (0.45 + 0.55 * up);
+    col += (uGlow * l.x + uStandby * l.y) * up;
+    col += mix(uStandby * 0.5, uGlow, l.z) * bevel * (0.25 + 0.75 * l.z);
+    col += mix(uStandby * 0.8, uGlow * 1.4, l.z) * vGroove * (0.35 + 0.65 * l.z);
+    // 遠くは虚空に溶かす
+    float fog = exp(-distance(vWorld, cameraPosition) * 0.07);
+    gl_FragColor = vec4(mix(uVoid, col, fog), 1.0);
     #include <colorspace_fragment>
   }
 `
@@ -227,6 +282,9 @@ export class World {
   private readonly floorMaterial: THREE.ShaderMaterial
   private readonly backdropMaterial: THREE.ShaderMaterial
   private readonly backdrop: THREE.Mesh
+  private readonly floor: THREE.Mesh
+  private readonly reliefMaterial: THREE.ShaderMaterial
+  private frameGeometry: THREE.BufferGeometry | null = null
   private readonly shadow: THREE.Mesh
   private readonly disposables: Array<{ dispose(): void }> = []
   private readonly districts: WorldDistrict[]
@@ -296,9 +354,28 @@ export class World {
         uLit: { value: this.lit },
       },
     })
-    const floor = new THREE.Mesh(floorGeometry, this.floorMaterial)
-    floor.renderOrder = -2
-    this.group.add(floor)
+    this.floor = new THREE.Mesh(floorGeometry, this.floorMaterial)
+    this.floor.renderOrder = -2
+    this.group.add(this.floor)
+
+    const u = this.floorMaterial.uniforms
+    this.reliefMaterial = new THREE.ShaderMaterial({
+      vertexShader: reliefVertex,
+      fragmentShader: reliefFragment,
+      uniforms: {
+        uBody: { value: new THREE.Color() },
+        uVoid: { value: new THREE.Color() },
+        uStandby: u.uStandby,
+        uGlow: u.uGlow,
+        uFocus: u.uFocus,
+        uTime: this.time,
+        uStations: u.uStations,
+        uBoot: this.boot,
+        uSegA: u.uSegA,
+        uSegB: u.uSegB,
+        uLit: u.uLit,
+      },
+    })
 
     const shadowTexture = createShadowTexture()
     const shadowGeometry = new THREE.PlaneGeometry(1.1, 1.1)
@@ -317,7 +394,58 @@ export class World {
       shadowTexture,
       shadowGeometry,
       shadowMaterial,
+      this.reliefMaterial,
     )
+  }
+
+  /**
+   * 立ち位置の台座と、それをつなぐ通路を置く(Blender で作った world.glb)。読めなかった時は
+   * 平らな床のまま。ウィンドウの枠もここで受け取り、パネルを作る時に使う
+   */
+  async loadRelief(url: string) {
+    // meshopt のデコーダはキーボードと共有する。読込を待つ間に幕の裏で取ってくる
+    const [{ GLTFLoader }, { MeshoptDecoder }] = await Promise.all([
+      import("three/examples/jsm/loaders/GLTFLoader.js"),
+      import("three/examples/jsm/libs/meshopt_decoder.module.js"),
+    ])
+    const loader = new GLTFLoader()
+    loader.setMeshoptDecoder(MeshoptDecoder)
+    const gltf = await loader.loadAsync(url)
+    const geometry = (name: string) => {
+      const mesh = gltf.scene.getObjectByName(name) as THREE.Mesh | undefined
+      return mesh?.geometry ?? null
+    }
+    const pad = geometry("pad")
+    const walk = geometry("walk")
+    this.frameGeometry = geometry("frame")
+    if (!pad || !walk) return
+
+    const pads = new THREE.InstancedMesh(pad, this.reliefMaterial, this.corridor.length)
+    const dummy = new THREE.Object3D()
+    this.corridor.forEach((p, i) => {
+      dummy.position.set(p.x, -RELIEF_STACK * i, p.z)
+      dummy.updateMatrix()
+      pads.setMatrixAt(i, dummy.matrix)
+    })
+    const walks = new THREE.InstancedMesh(walk, this.reliefMaterial, this.corridor.length - 1)
+    for (let j = 0; j + 1 < this.corridor.length; j++) {
+      const a = this.corridor[j]
+      const b = this.corridor[j + 1]
+      // 台座より少し低くして、台座の上へ乗り上げる形にする
+      dummy.position.set(a.x, -RELIEF_STACK * (this.corridor.length + j), a.z)
+      dummy.rotation.set(0, Math.atan2(b.x - a.x, b.z - a.z), 0)
+      dummy.scale.set(1, 1, Math.hypot(b.x - a.x, b.z - a.z))
+      dummy.updateMatrix()
+      walks.setMatrixAt(j, dummy.matrix)
+    }
+    for (const mesh of [pads, walks]) {
+      mesh.frustumCulled = false
+      this.group.add(mesh)
+      this.disposables.push(mesh)
+    }
+    this.disposables.push(pad, walk)
+    if (this.frameGeometry) this.disposables.push(this.frameGeometry)
+    this.floor.position.y = -RELIEF_DEPTH
   }
 
   /**
@@ -390,18 +518,24 @@ export class World {
     if (this.panels) return
     const panels = new HoloPanels({
       districts: this.districts,
-      perDistrict: small ? 3 : 5,
+      perDistrict: small ? 2 : 3,
       boot: this.boot,
       near: this.near,
       time: this.time,
       born: this.still ? -100 : this.time.value,
       avoid: (p) => this.isCrowded(p, 1.6),
       small,
+      frameGeometry: this.frameGeometry,
     })
-    if (this.palette) panels.setColor(this.palette.glow)
+    if (this.palette) panels.setColor(this.palette.glow, this.reliefBody(this.palette))
     await renderer.compileAsync(panels.mesh, camera, scene)
     this.panels = panels
     this.group.add(panels.mesh)
+  }
+
+  /** 台座・通路・ウィンドウの枠の地の色(虚空より少し明るい紺) */
+  private reliefBody(palette: WorldPalette) {
+    return palette.void.clone().lerp(palette.standby, 0.45)
   }
 
   setPalette(palette: WorldPalette) {
@@ -413,7 +547,10 @@ export class World {
     const b = this.backdropMaterial.uniforms
     ;(b.uVoid.value as THREE.Color).copy(palette.void)
     ;(b.uHorizon.value as THREE.Color).copy(palette.horizon)
-    this.panels?.setColor(palette.glow)
+    const r = this.reliefMaterial.uniforms
+    ;(r.uVoid.value as THREE.Color).copy(palette.void)
+    ;(r.uBody.value as THREE.Color).copy(this.reliefBody(palette))
+    this.panels?.setColor(palette.glow, this.reliefBody(palette))
   }
 
   /** presence: アバターが見えている度合い(ワープで消えている間は足元の影も消す) */

@@ -25,6 +25,7 @@ const FEW_CORES = 4
 
 // モデル取得が進捗の大半を占める。残りはパースと演技クリップの読込
 const MODEL_PROGRESS_SHARE = 0.88
+const WORLD_MODEL_URL = "/models/world.glb"
 
 export async function createStage({
   canvas,
@@ -53,6 +54,16 @@ export async function createStage({
   loader.register((parser) => new VRMLoaderPlugin(parser))
   loader.register((parser) => new VRMAnimationLoaderPlugin(parser))
 
+  const world = new World({
+    districts: STAGE_DISTRICTS,
+    corridor: STAGE_PATH,
+    avoidCameras: CAMERA_SPOTS,
+    avoidProps: STAGE_PROPS,
+    still: mode === "still",
+  })
+  // 台座・通路はアバターと並行して幕の裏で読む。読めなくても平らな床のまま続ける
+  const relief = world.loadRelief(WORLD_MODEL_URL).catch(() => undefined)
+
   let avatar: AvatarRig
   try {
     avatar = await AvatarRig.load(loader, AVATAR_MODEL_URL, (bytes) => {
@@ -62,20 +73,15 @@ export async function createStage({
     if (mode === "live") await avatar.ensureClips(INTRO_CLIPS)
     curtain?.setProgress(1)
   } catch (error) {
+    world.dispose()
     renderer.dispose()
     throw error
   }
 
   const rig = new CameraRig()
   scene.add(rig.camera)
-  const world = new World({
-    districts: STAGE_DISTRICTS,
-    corridor: STAGE_PATH,
-    avoidCameras: CAMERA_SPOTS,
-    avoidProps: STAGE_PROPS,
-    still: mode === "still",
-  })
   scene.add(world.group)
+  await relief
   // どの区画が起動したかを DOM から読めるようにする(E2E は本番ビルドで動かすため dev フックが無い)
   const publishBoot = () => {
     canvas.dataset.boot = world.bootedIds.join(" ")

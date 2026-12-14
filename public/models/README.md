@@ -67,3 +67,18 @@ Corne V4 + 自作ケース(Fusion 設計 `CorneV4_Case_Tilt6_Tent18_ThumbBare`)�
    (第 2 引数を `1` にすると透過背景の静止画。`public/images/keyboard-still.webp` はこれを `cwebp -q 82` で変換したもの)。
 
 実行時は `MeshoptDecoder` の登録が必要です。
+
+## world.glb(3D空間の台座・通路・ウィンドウの枠)
+
+`assets/world/build_world.py` を Blender で実行して作ります(開いているシーンには触らず、作業用の
+シーンで作って書き出した後に消します)。
+
+1. 書き出し: `Blender -b --factory-startup -P assets/world/build_world.py -- /tmp/world-raw.glb`
+   (起動中の Blender で blender-mcp から実行してもよい。その場合は末尾で `main("<出力先>")` を呼ぶ)。
+2. meshopt で圧縮する:
+   ```bash
+   npx --yes gltfpack -i /tmp/world-raw.glb -o public/models/world.glb -cc -kn -km -vpf
+   ```
+   `-kn` でメッシュ名(`pad` / `walk` / `frame`)を残す。コードは名前で探す。
+
+頂点カラー(COLOR_0)の R は光る部分の印です。実行時は `MeshoptDecoder` の登録が必要です。

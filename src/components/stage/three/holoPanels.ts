@@ -16,36 +16,47 @@ const FLICKER_SEC = 0.55
 // 手前のテキストの邪魔にならない明るさ
 const PANEL_OPACITY = 0.42
 
-const vertexShader = /* glsl */ `
+// 画面と枠で共有する、起動に合わせて開く・明滅する・ゆっくり上下する動き
+const openPars = /* glsl */ `
   attribute vec4 aInfo; // 区画, 乱数, 図柄, 遅れ(秒)
   uniform float uBoot[5];
   uniform float uNear[5];
   uniform float uBorn;
   uniform float uTime;
-  varying vec2 vUv;
-  varying float vLocalY;
   varying float vPower;
 
   float hash(float n) { return fract(sin(n) * 43758.5453); }
 
-  void main() {
+  // 開く時は横一本の線から縦に広がる。戻り値はワールド座標
+  vec4 openPanel(vec3 position, out float age, out float open) {
     int district = int(aInfo.x + 0.5);
     float boot = uBoot[district];
-    float age = uTime - max(boot, uBorn) - aInfo.w;
-    float open = clamp(age / ${OPEN_SEC.toFixed(2)}, 0.0, 1.0);
+    age = uTime - max(boot, uBorn) - aInfo.w;
+    open = clamp(age / ${OPEN_SEC.toFixed(2)}, 0.0, 1.0);
     open = 1.0 - pow(1.0 - open, 3.0);
-
-    // 開く時は横一本の線から縦に広がる
     vec3 p = position;
     p.y *= max(open, 0.015);
     vec4 world = modelMatrix * instanceMatrix * vec4(p, 1.0);
     world.y += sin(uTime * 0.55 + aInfo.y * 6.283) * 0.035;
-    gl_Position = projectionMatrix * viewMatrix * world;
 
     float flicker = age < ${FLICKER_SEC.toFixed(2)} ? step(0.45, hash(floor(uTime * 22.0) + aInfo.y * 97.0)) : 1.0;
     // 開いた直後は明るく灯り、すぐに落ち着く
     vPower = age < 0.0 ? 0.0 : flicker * mix(0.55, 1.0, open) * (1.0 + 1.6 * exp(-max(age - ${OPEN_SEC.toFixed(2)}, 0.0) * 3.0));
     vPower *= exp(-distance(world.xyz, cameraPosition) * 0.06) * uNear[district];
+    return world;
+  }
+`
+
+const vertexShader = /* glsl */ `
+  ${openPars}
+  varying vec2 vUv;
+  varying float vLocalY;
+
+  void main() {
+    float age;
+    float open;
+    vec4 world = openPanel(position, age, open);
+    gl_Position = projectionMatrix * viewMatrix * world;
 
     float cell = aInfo.z;
     float col = mod(cell, ${ATLAS_COLS}.0);
@@ -74,6 +85,45 @@ const fragmentShader = /* glsl */ `
   }
 `
 
+const frameVertex = /* glsl */ `
+  ${openPars}
+  attribute vec3 color;
+  varying vec3 vNormalV;
+  varying vec3 vViewDir;
+  varying float vGlowMask;
+  void main() {
+    float age;
+    float open;
+    vec4 world = openPanel(position, age, open);
+    vec4 mv = viewMatrix * world;
+    vNormalV = normalize(mat3(viewMatrix) * mat3(modelMatrix * instanceMatrix) * normal);
+    vViewDir = normalize(-mv.xyz);
+    vGlowMask = color.r;
+    gl_Position = projectionMatrix * mv;
+  }
+`
+
+// 枠は暗い金属の塊として描き、縁(フレネル)と発光線だけを光の色で灯す。立体に見えるよう、
+// 上を向いた面ほど明るくする
+const frameFragment = /* glsl */ `
+  uniform vec3 uColor;
+  uniform vec3 uBody;
+  varying float vPower;
+  varying vec3 vNormalV;
+  varying vec3 vViewDir;
+  varying float vGlowMask;
+  void main() {
+    if (vPower <= 0.001) discard;
+    vec3 n = normalize(vNormalV);
+    float rim = pow(1.0 - abs(dot(n, normalize(vViewDir))), 2.0);
+    float top = 0.5 + 0.5 * n.y;
+    vec3 col = uBody * (0.35 + 0.5 * top) + uColor * rim * 0.35 * vPower;
+    col += uColor * vGlowMask * 0.75 * vPower;
+    gl_FragColor = vec4(col, 1.0);
+    #include <colorspace_fragment>
+  }
+`
+
 /**
  * 区画の奥に浮かぶホログラムのパネル群。全部で1回の描画にまとめ、区画ごとの起動(開く・明滅)は
  * World と共有する起動時刻の uniform からシェーダで計算する
@@ -81,6 +131,9 @@ const fragmentShader = /* glsl */ `
 export class HoloPanels {
   readonly mesh: THREE.InstancedMesh
   readonly material: THREE.ShaderMaterial
+  /** 画面の外周の、厚みのある枠。画面と同じ置き方・同じ開き方をする */
+  readonly frame: THREE.InstancedMesh | null = null
+  private readonly frameMaterial: THREE.ShaderMaterial | null = null
   private readonly texture: THREE.CanvasTexture
   private readonly geometry: THREE.PlaneGeometry
 
@@ -93,6 +146,7 @@ export class HoloPanels {
     born: number
     avoid: (p: THREE.Vector3) => boolean
     small: boolean
+    frameGeometry: THREE.BufferGeometry | null
   }) {
     const { districts, perDistrict } = options
     this.texture = createAtlas(options.small ? 128 : 256)
@@ -152,11 +206,33 @@ export class HoloPanels {
         index++
       }
     })
-    this.geometry.setAttribute("aInfo", new THREE.InstancedBufferAttribute(info, 4))
+    const infoAttribute = new THREE.InstancedBufferAttribute(info, 4)
+    this.geometry.setAttribute("aInfo", infoAttribute)
+
+    if (options.frameGeometry) {
+      options.frameGeometry.setAttribute("aInfo", infoAttribute)
+      this.frameMaterial = new THREE.ShaderMaterial({
+        vertexShader: frameVertex,
+        fragmentShader: frameFragment,
+        uniforms: {
+          uColor: this.material.uniforms.uColor,
+          uBody: { value: new THREE.Color() },
+          uBoot: options.boot,
+          uNear: options.near,
+          uTime: options.time,
+          uBorn: this.material.uniforms.uBorn,
+        },
+      })
+      this.frame = new THREE.InstancedMesh(options.frameGeometry, this.frameMaterial, count)
+      this.frame.instanceMatrix = this.mesh.instanceMatrix
+      this.frame.frustumCulled = false
+      this.mesh.add(this.frame)
+    }
   }
 
-  setColor(color: THREE.Color) {
+  setColor(color: THREE.Color, body: THREE.Color) {
     ;(this.material.uniforms.uColor.value as THREE.Color).copy(color)
+    if (this.frameMaterial) (this.frameMaterial.uniforms.uBody.value as THREE.Color).copy(body)
   }
 
   dispose() {
@@ -164,6 +240,8 @@ export class HoloPanels {
     this.geometry.dispose()
     this.material.dispose()
     this.mesh.dispose()
+    this.frameMaterial?.dispose()
+    this.frame?.dispose()
   }
 }
 
