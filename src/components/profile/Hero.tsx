@@ -22,7 +22,7 @@ export default function Hero() {
         {/* テキストはフェードさせない: LCP要素になり、フェードがあると Lighthouse の
             シミュレーションで LCP が three.js/VRM の初期化完了まで遅れる。
             イントロ中だけJSが付ける属性で隠す(globals.css) */}
-        <div data-hero-copy className="min-w-0">
+        <div data-hero-copy data-stage-await className="min-w-0">
           <h1 className="text-balance font-display text-[clamp(3rem,8vw,5.5rem)] font-bold leading-[0.95] tracking-[-0.03em] text-ink">
             Yuzu
           </h1>

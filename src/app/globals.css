@@ -200,6 +200,15 @@ html[data-stage-intro] [data-hero-copy] {
   transform: translateY(16px);
 }
 
+/* アバターが立っていないセクションの文字は、ワープで着いて現れ終わるまで隠す(DESIGN.md §7.10)。
+   JSが付ける属性でだけ隠すので、SSR・no-JS・3Dを使わない環境では常に見える */
+[data-stage-await]:not([data-hero-copy]) {
+  transition: opacity 0.5s ease;
+}
+section:has([data-stage-slot][data-arrival="pending"]) [data-stage-await] {
+  opacity: 0;
+}
+
 /* 幕はSSRの時点から閉じている。JSが引き継がなかった(ハイドレーション失敗・チャンクの
    取得失敗)場合でもページを覆い続けないよう、CSSだけで25秒後に上げる。JSが動けば
    data-held を付けて止める(アニメーションはインラインの transform より優先されるため) */

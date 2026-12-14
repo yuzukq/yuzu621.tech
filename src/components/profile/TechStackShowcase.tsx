@@ -115,7 +115,7 @@ export default function TechStackShowcase({ categories }: TechStackShowcaseProps
       {/* pt-20は他セクションの見出しがsticky headerの下に着地する余白(scroll-mt-20)と
           揃えている: 見出しブロックはshrink-0で常時表示し、アバター/カード列だけが
           残りの高さ(flex-1)内で中央寄せされる */}
-      <div className="sticky top-0 flex h-dvh flex-col overflow-hidden pt-20">
+      <div data-stage-await className="sticky top-0 flex h-dvh flex-col overflow-hidden pt-20">
         <div className="shrink-0">
           <SectionHeading en="Tech Stack" title="技術スタック" />
           <p className="wrap-phrase mt-6 text-ink-muted">

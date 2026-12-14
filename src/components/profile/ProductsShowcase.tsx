@@ -75,7 +75,7 @@ export default function ProductsShowcase({ products, onSelect }: ProductsShowcas
       style={{ height: `calc(${products.length * VH_PER_PRODUCT}vh + 100dvh)` }}
     >
       <ScrollStopMarkers count={products.length} vhPerStep={VH_PER_PRODUCT} />
-      <div className="sticky top-0 flex h-dvh flex-col overflow-hidden pt-20">
+      <div data-stage-await className="sticky top-0 flex h-dvh flex-col overflow-hidden pt-20">
         <div className="shrink-0">
           <SectionHeading en="Products" title="制作物" />
           <p className="wrap-phrase mt-6 text-ink-muted">

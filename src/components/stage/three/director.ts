@@ -365,15 +365,31 @@ export class Director {
       avatar.lookTarget.position.y -= avatar.pointer.y * 0.25
     }
 
+    this.publishArrival()
+
     if (this.panels) {
-      // 棚は Products にいる間(と向かっている間)だけ見せる。他のセクションでは背景の奥に
+      // 棚は Products にいる間(と現れ始めてから)だけ見せる。他のセクションでは背景の奥に
       // サムネイルがちらついて、手前のテキストの邪魔になる
       const atProducts =
         (this.phase.kind === "station" && this.phase.id === "products") ||
-        (this.phase.kind === "travel" && this.phase.to === "products")
+        (this.phase.kind === "travel" && this.phase.to === "products" && this.phase.stage === "in")
       this.panels.group.visible = atProducts
       this.updatePanelTargets()
       this.panels.update(delta, elapsed, this.panelTargets)
+    }
+  }
+
+  /**
+   * アバターが立っているセクション以外に data-arrival="pending" を付けて、文字を隠させる。
+   * スクロールで入ってくる途中や、ワープで向かっている途中に文字が出ると、着いてから組み立てで
+   * 隠す・カメラが後から追いつくといった、出てはまた消える動きに見える
+   */
+  private publishArrival() {
+    const phase = this.phase
+    const here = phase.kind === "station" ? phase.id : null
+    for (const [id, slot] of this.ctx.inputs.slots) {
+      const arrival = id === here ? "here" : "pending"
+      if (slot.dataset.arrival !== arrival) slot.dataset.arrival = arrival
     }
   }
 

@@ -15,7 +15,7 @@ export default function Keyboard() {
         {/* アバターは左に大きく置き、文字は右で読ませる(Hero と左右を入れ替える) */}
         <KeyboardStage />
         {/* 組み立て中はキーボードを画面の中央に大きく映すので、組み上がって両手に収まるまで文字を隠す */}
-        <div className="min-w-0 transition-opacity duration-500 group-has-[[data-keyboard=assembled]]/keyboard:opacity-0 group-has-[[data-keyboard=assembling]]/keyboard:opacity-0 group-has-[[data-keyboard=handoff]]/keyboard:opacity-0">
+        <div data-stage-await className="min-w-0 transition-opacity duration-500 group-has-[[data-keyboard=assembled]]/keyboard:opacity-0 group-has-[[data-keyboard=assembling]]/keyboard:opacity-0 group-has-[[data-keyboard=handoff]]/keyboard:opacity-0">
           <SectionHeading en="Keyboard" title="自作キーボード" />
           <p className="wrap-phrase mt-6 leading-loose text-ink">{keyboard.description}</p>
           <dl className="mt-8 grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 text-sm">
