@@ -113,6 +113,8 @@ export const STAGE_PROPS = [
 const INTRO_HAND_SPAN = 0.68
 // ワープの段ごとの長さ。移動中もコンテンツは表示されているので、全体で1.7秒以内に収める
 const WARP_OUT_SEC = 0.36
+// 消えきってから光の粒が走り出す(カメラが動き出す)までの間。すぐ動くと慌ただしく見える
+const WARP_HOLD_SEC = 0.28
 const WARP_IN_SEC = 0.56
 // 光の粒が通路を走る速さ(m/s)と、その時間の下限・上限(近い区画でも一瞬で終わらせない)
 const WARP_FLY_SPEED = 11
@@ -597,7 +599,7 @@ export class Director {
       phase.d0 = this.pathAt
       phase.d1 = stationDistance(to)
       phase.flySec = this.flyDuration(phase.d0, phase.d1)
-      phase.t = 0
+      phase.t = WARP_HOLD_SEC
       phase.swoopT = 0
       copyPose(this.swoopFrom, this.ctx.rig.current)
       return
@@ -645,8 +647,12 @@ export class Director {
       return
     }
 
+    if (travel.stage === "fly" && travel.t < WARP_HOLD_SEC) {
+      this.burst.carry(this.focus, elapsed)
+      return
+    }
     travel.swoopT += delta
-    const flyK = Math.min(travel.t / travel.flySec, 1)
+    const flyK = Math.min((travel.stage === "fly" ? travel.t - WARP_HOLD_SEC : travel.flySec) / travel.flySec, 1)
     if (travel.stage === "fly") {
       this.pathAt = THREE.MathUtils.lerp(travel.d0, travel.d1, smooth(flyK))
       pointOnPath(this.pathAt, this.focus)

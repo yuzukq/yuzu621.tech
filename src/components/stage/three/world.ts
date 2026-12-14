@@ -43,6 +43,8 @@ const FLOOR_SIZE = 80
 const RELIEF_DEPTH = 0.13 // m
 // 重なった台座・通路の天面が同じ高さでちらつかないよう、1つずつずらす量
 const RELIEF_STACK = 0.0015 // m
+// 台座の外周の半径。assets/world/build_world.py の PAD_PROFILE と合わせる
+const PAD_OUTER_RADIUS = 1.75 // m
 const FLOOR_OPACITY = 0.75
 // シェーダの配列の大きさ(立ち位置の数・通路の区間の数)に合わせる
 const DISTRICTS = 5
@@ -140,7 +142,9 @@ const floorPattern = /* glsl */ `
       float s = dot(p - a, dir);
       float t = dot(p - a, vec2(-dir.y, dir.x));
       if (abs(t) > ${(CORRIDOR_HALF_WIDTH + 0.2).toFixed(2)} || s < -0.2 || s > len + 0.2) continue;
-      float shape = band(abs(t) - ${CORRIDOR_HALF_WIDTH.toFixed(2)}, 0.018, px);
+      // 線は台座の上には引かない(台座を貫いて見える)
+      float onPad = step(min(distance(p, a), distance(p, uSegB[j].xz)), ${PAD_OUTER_RADIUS.toFixed(2)});
+      float shape = band(abs(t) - ${CORRIDOR_HALF_WIDTH.toFixed(2)}, 0.018, px) * (1.0 - onPad);
       vec2 range = uLit[j];
       float on = smoothstep(range.x - 0.5, range.x, s) * (1.0 - smoothstep(range.y, range.y + 0.5, s));
       lit += shape * on;
@@ -192,6 +196,12 @@ const reliefFragment = /* glsl */ `
   varying float vGroove;
 
   void main() {
+    #ifdef WALK
+      for (int j = 0; j < ${DISTRICTS}; j++) {
+        if (distance(vWorld.xz, uSegA[j].xz) < ${PAD_OUTER_RADIUS.toFixed(2)}) discard;
+      }
+      if (distance(vWorld.xz, uSegB[${DISTRICTS - 1}].xz) < ${PAD_OUTER_RADIUS.toFixed(2)}) discard;
+    #endif
     vec3 l = floorLight(vWorld.xz);
     vec3 n = normalize(vNormalW);
     float up = max(n.y, 0.0);
@@ -280,6 +290,8 @@ export class World {
   private readonly backdrop: THREE.Mesh
   private readonly floor: THREE.Mesh
   private readonly reliefMaterial: THREE.ShaderMaterial
+  private readonly walkMaterial: THREE.ShaderMaterial
+  private readonly reliefUniforms: Record<string, THREE.IUniform>
   private frameGeometry: THREE.BufferGeometry | null = null
   private readonly shadow: THREE.Mesh
   private readonly disposables: Array<{ dispose(): void }> = []
@@ -355,22 +367,30 @@ export class World {
     this.group.add(this.floor)
 
     const u = this.floorMaterial.uniforms
+    this.reliefUniforms = {
+      uBody: { value: new THREE.Color() },
+      uVoid: { value: new THREE.Color() },
+      uStandby: u.uStandby,
+      uGlow: u.uGlow,
+      uFocus: u.uFocus,
+      uTime: this.time,
+      uStations: u.uStations,
+      uBoot: this.boot,
+      uSegA: u.uSegA,
+      uSegB: u.uSegB,
+      uLit: u.uLit,
+    }
     this.reliefMaterial = new THREE.ShaderMaterial({
       vertexShader: reliefVertex,
       fragmentShader: reliefFragment,
-      uniforms: {
-        uBody: { value: new THREE.Color() },
-        uVoid: { value: new THREE.Color() },
-        uStandby: u.uStandby,
-        uGlow: u.uGlow,
-        uFocus: u.uFocus,
-        uTime: this.time,
-        uStations: u.uStations,
-        uBoot: this.boot,
-        uSegA: u.uSegA,
-        uSegB: u.uSegB,
-        uLit: u.uLit,
-      },
+      uniforms: this.reliefUniforms,
+    })
+    // 通路は台座の外周で円く切り落とす(台座の段の上を横切って、溝の線が貫いて見えるため)
+    this.walkMaterial = new THREE.ShaderMaterial({
+      vertexShader: reliefVertex,
+      fragmentShader: reliefFragment,
+      uniforms: this.reliefUniforms,
+      defines: { WALK: 1 },
     })
 
     const shadowTexture = createShadowTexture()
@@ -391,6 +411,7 @@ export class World {
       shadowGeometry,
       shadowMaterial,
       this.reliefMaterial,
+      this.walkMaterial,
     )
   }
 
@@ -423,7 +444,7 @@ export class World {
       dummy.updateMatrix()
       pads.setMatrixAt(i, dummy.matrix)
     })
-    const walks = new THREE.InstancedMesh(walk, this.reliefMaterial, this.corridor.length - 1)
+    const walks = new THREE.InstancedMesh(walk, this.walkMaterial, this.corridor.length - 1)
     for (let j = 0; j + 1 < this.corridor.length; j++) {
       const a = this.corridor[j]
       const b = this.corridor[j + 1]
@@ -543,7 +564,7 @@ export class World {
     const b = this.backdropMaterial.uniforms
     ;(b.uVoid.value as THREE.Color).copy(palette.void)
     ;(b.uHorizon.value as THREE.Color).copy(palette.horizon)
-    const r = this.reliefMaterial.uniforms
+    const r = this.reliefUniforms
     ;(r.uVoid.value as THREE.Color).copy(palette.void)
     ;(r.uBody.value as THREE.Color).copy(this.reliefBody(palette))
     this.panels?.setColor(palette.glow, this.reliefBody(palette))
