@@ -115,10 +115,7 @@ const floorPattern = /* glsl */ `
       // 光の広がりより遠い画素は、この区画の影響を受けない。モバイルの負荷を抑えるため先に抜ける
       if (d > 11.0) continue;
       float rings = 0.0;
-      if (d > 1.0 && d < 1.7) {
-        vec2 v = p - c;
-        rings = band(d - 1.15, 0.012, px) + band(d - 1.55, 0.03, px) * step(0.5, fract(atan(v.y, v.x) * 9.549));
-      }
+      if (d > 1.0 && d < 1.3) rings = band(d - 1.15, 0.012, px);
       float age = uTime - uBoot[i];
       if (age < 0.0) {
         standby += rings * 0.5 * breathe;
@@ -143,8 +140,7 @@ const floorPattern = /* glsl */ `
       float s = dot(p - a, dir);
       float t = dot(p - a, vec2(-dir.y, dir.x));
       if (abs(t) > ${(CORRIDOR_HALF_WIDTH + 0.2).toFixed(2)} || s < -0.2 || s > len + 0.2) continue;
-      float shape = band(abs(t) - ${CORRIDOR_HALF_WIDTH.toFixed(2)}, 0.018, px)
-        + band(t, 0.035, px) * step(0.55, fract(s * 1.6)) * 0.6;
+      float shape = band(abs(t) - ${CORRIDOR_HALF_WIDTH.toFixed(2)}, 0.018, px);
       vec2 range = uLit[j];
       float on = smoothstep(range.x - 0.5, range.x, s) * (1.0 - smoothstep(range.y, range.y + 0.5, s));
       lit += shape * on;
